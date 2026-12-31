@@ -99,11 +99,11 @@ Ideas that carry the weight:
 
 ### The model
 
-Every live call goes to Claude Haiku 5.5 ($0.10 in, $0.50 out per million tokens), including hard requests. One setting, `LUNA_MODEL`, changes that; moving up is Abhinav's decision. Each request carries the days, tasks and messages it concerns, so one round is usually enough. The prompt is short and cached, inputs are strictly typed, and a message streams onto the screen as it is written. Tests and the rehearsal use recordings. Live calls stop by themselves at $10.
+Every live call goes to Claude Haiku 5.5 ($0.10 in, $0.50 out per million tokens), including hard requests. One setting, `LUNA_MODEL`, changes that; moving up is Abhinav's decision. Each request carries the days, tasks and messages it concerns, so one round is usually enough. The prompt is short and cached, inputs are strictly typed, and a message streams onto the screen as it is written. Messages are signed with your first name on the Mac, after the model has written them. Tests and the rehearsal use recordings. Live calls stop by themselves at $10.
 
 ### Your real calendar
 
-Off by default. "Use a copy of my calendar" in the menu bar asks macOS for access, copies the next two weeks into memory and never writes anything back. Titles and times of today and of any day you mention go to the model when a request needs it. The copy lives only in memory: quitting Luna, or choosing the made-up week, removes it. To take the permission away afterwards: `tccutil reset Calendar local.luna.horizon`.
+Off by default. "Use a copy of my calendar" in the menu bar asks macOS for access, copies the next two weeks into memory and never writes anything back. Titles and times of today and of any day you mention go to the model when a request needs it. While it is in use, the made-up tasks, mail and address book are put away. The copy lives only in memory: quitting Luna, or choosing the made-up week, removes it. To take the permission away afterwards: `tccutil reset Calendar local.luna.horizon`.
 
 ### Measured on the M3 Pro (2026-12-31)
 
@@ -118,13 +118,15 @@ A synthesised voice through the real recognisers, the live model and the real sc
 | Release → message written and held | 1.3 to 1.9 s | under 1 s: **missed** |
 | Frame time | 8.3 ms median (120 a second), 17 to 25 ms at the 99th percentile | 120 a second: **mostly met**, about 4% of frames late |
 
-- The first request after the tools change takes about 5 s while Anthropic prepares the new schemas; later ones do not.
+- Anthropic takes about 9 s to prepare a set of tools it has not seen for a day. Luna asks for that when it opens, and twice a day while it stays open, for about $0.0007 each time. With tools never seen before, the first word then came 1.2 s after the sentence, not 9.2 s.
+- Live, by typed sentence (no voice): a note is written in 1.5 s, a file is found in 0.8 s and open in 1.7 s, an answer from the web with its sources is up in 3 s and costs about a cent.
 - Asking the model early helps when you hold the key a moment after your last word. In these runs the last word was recognised only at release, so it did not.
 - The core's own share is under 0.2 ms for a whole turn.
 
 ### Not built yet
 
-- Writing, finding files, and answers from the web. Only calendar, tasks and mail exist, and mail is practice: "sending" adds to a list in memory.
+- Real mail and real files. "Sending" adds to a list in memory, and Luna finds and renames files only in its own folder of made-up ones (`~/Library/Application Support/Luna/files`). Answers from the web are real.
+- Putting finished writing where your cursor is. Today it can be copied.
 - Saving to disk: the journal and changes vanish when Luna quits.
 - Using the core without the face from other agents (it already speaks plain JSON lines).
 
@@ -134,4 +136,4 @@ A synthesised voice through the real recognisers, the live model and the real sc
 
 ## Open decisions
 
-- **Which capability comes next.** Proposed order: mail, writing, finding files, answers from the web, each only once it beats doing it by hand.
+- **What comes next.** Writing, finding files and answers from the web exist now. Proposed: put writing at the cursor, which needs the Accessibility permission, then real mail.

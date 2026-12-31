@@ -47,6 +47,6 @@ cd core && cargo test            # the promises, checked end to end
 
 **Proven by a person, 31 December 2026:** the real right Command key, held from behind another app, and the real microphone, on one Mac. Luna saw all eight presses and heard a sentence in each of the seven holds. Before that day it could not see the key at all while every automatic check passed, because those checks play the key and the voice themselves.
 
-**Not yet proven by a person:** that every sentence is heard correctly and every answer is right, two fingers to undo, and a copy of a real calendar.
+**Not yet proven by a person:** that every sentence is heard correctly and every answer is right, two fingers sideways to undo, the sounds, scrolling a long page, and a copy of a real calendar.
 
-The twenty-second demo runs end to end on a made-up week, played by its own script. Mail is practice only: nothing leaves the Mac. See "Not built yet" in LUNA.md.
+The twenty-second demo runs end to end on a made-up week that begins today. Writing, finding files and answers from the web work with the live model when the sentences are typed in; nobody has tried them by voice yet. Mail is practice only: no message leaves the Mac. See "Not built yet" in LUNA.md.

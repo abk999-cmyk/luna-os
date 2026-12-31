@@ -465,6 +465,30 @@ fn a_message_is_signed_once_and_the_model_is_not_told_the_name() {
 }
 
 #[test]
+fn luna_does_not_say_what_it_has_just_shown() {
+    /// Writes a note, then says this about it.
+    struct Chatty(&'static str);
+    impl Model for Chatty {
+        fn run(&self, _: Request, emit: &dyn Fn(ModelEvent) -> bool, results: &Receiver<Vec<ToolResult>>) {
+            let args = json!({ "title": "Thanks", "text": "Thank you all for the launch. It took real effort." });
+            emit(ModelEvent::Call { id: "1".into(), verb: "writing.write".into(), args });
+            emit(ModelEvent::Round);
+            let note = results.recv().unwrap()[0].content["note"].to_string();
+            assert!(note.contains("already see"), "{note}");
+            emit(ModelEvent::Text(self.0.into()));
+            emit(ModelEvent::End);
+        }
+    }
+    let said = |text| Rig::with(Chatty(text)).say("Write a thank you note").iter().any(|e| matches!(e, Event::Say { .. }));
+    for echo in ["Done.", "Thank you all for the launch.", "Thanks: it took real effort, all."] {
+        assert!(!said(echo), "{echo}");
+    }
+    for news in ["I could not reach Maya.", "Thank you for the launch, but not sent.", "Who is it for?"] {
+        assert!(said(news), "{news}");
+    }
+}
+
+#[test]
 fn undo_says_where_the_thing_is_now() {
     let mut rig = Rig::alone();
     rig.say("Move the dentist to Friday");

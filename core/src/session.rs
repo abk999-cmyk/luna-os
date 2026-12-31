@@ -20,7 +20,7 @@ use crate::stage::{Patch, Stage};
 use crate::view::{self, agreement, read, text};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -186,6 +186,8 @@ pub struct Session {
     overtaken: bool,
     /// How many messages the model has written in this turn.
     written: usize,
+    /// The last thing the model did put its result on the screen.
+    just_shown: bool,
     /// The `Draft` the face is showing.
     draft: Option<String>,
 }
@@ -224,6 +226,7 @@ impl Session {
             held: 0,
             overtaken: false,
             written: 0,
+            just_shown: false,
             draft: None,
         };
         (session, rx)
@@ -522,6 +525,7 @@ impl Session {
         self.reply.clear();
         self.label = None;
         self.written = 0;
+        self.just_shown = false;
 
         let request = Request { context: self.context(utterance, understood, focus), utterance: utterance.into(), tools: self.caps.tools() };
         let (model, inbox, live, turn) = (self.model.clone(), self.inbox.clone(), self.live.clone(), self.turn);
@@ -591,6 +595,9 @@ impl Session {
         match event {
             ModelEvent::Text(text) => {
                 self.reply += &text;
+                if self.just_shown && self.adds_nothing(&text) {
+                    return;
+                }
                 self.overtaken = !self.holds.is_empty();
                 (self.emit)(Event::Say { text });
             }
@@ -609,8 +616,9 @@ impl Session {
                     self.hold_written(Call { verb, args });
                 } else {
                     let outcome = if offered.is_some() { self.exec(&verb, &args) } else { Err(format!("There is no verb called {verb}.")) };
+                    self.just_shown = outcome.is_ok() && (offered == Some(Kind::Change) || verb == "web.show");
                     self.batch.push(match outcome {
-                        Ok((content, _)) if offered == Some(Kind::Change) || verb == "web.show" => ToolResult { id, ok: true, content: json!({ "result": content, "note": ON_SCREEN }) },
+                        Ok((content, _)) if self.just_shown => ToolResult { id, ok: true, content: json!({ "result": content, "note": ON_SCREEN }) },
                         Ok((content, _)) => ToolResult { id, ok: true, content },
                         Err(why) => ToolResult { id, ok: false, content: Value::String(why) },
                     });
@@ -679,6 +687,17 @@ impl Session {
             self.undraft();
         }
         Ok((done.result, done.summary))
+    }
+
+    /// Whether these words only repeat what has just appeared. The model is asked not to, and
+    /// does it anyway. Anything new in them, such as what could not be done, is still said.
+    fn adds_nothing(&self, said: &str) -> bool {
+        let said = words(said);
+        let seen: HashSet<String> = self.stage.texts().flat_map(|text| words(text)).collect();
+        if said.iter().any(|w| matches!(w.as_str(), "not" | "no" | "but" | "couldnt" | "cant" | "cannot" | "didnt") && !seen.contains(w)) {
+            return false;
+        }
+        said.iter().all(|w| w == "done") || said.iter().filter(|w| seen.contains(*w)).count() * 5 >= said.len() * 4
     }
 
     /// Runs one verb for the person, who is told if it fails.

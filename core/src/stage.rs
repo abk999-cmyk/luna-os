@@ -105,6 +105,11 @@ impl Stage {
         self.nodes.is_empty()
     }
 
+    /// Every piece of text on it, in no particular order.
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        self.nodes.values().flat_map(|node| node.props.values()).filter_map(Value::as_str)
+    }
+
     /// Every node id, parents before children, in the order they are drawn.
     pub fn ids(&self) -> Vec<&str> {
         fn walk<'a>(stage: &'a Stage, ids: &'a [String], out: &mut Vec<&'a str>) {
