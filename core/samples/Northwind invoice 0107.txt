@@ -1,0 +1,12 @@
+INVOICE 0107
+
+To: Northwind
+Date: 8 January 2027
+Due: 7 February 2027
+
+Design work, December, 6 days at 480: 2,880
+Workshop, half a day: 240
+
+Total due: 3,120
+
+Please put the invoice number on the payment. Thank you.
