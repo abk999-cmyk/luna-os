@@ -32,18 +32,25 @@ pub struct Verb {
     /// JSON Schema of the input. Every property is required and nothing extra is allowed,
     /// so the model's input can be held to it exactly.
     pub input: Value,
-    /// Not offered to the model (the exact inverses that undo uses).
+    /// Luna's own (the exact inverses that undo uses, and the like). The model is not offered
+    /// it and may not call it.
     pub hidden: bool,
+    /// The model already has this from Anthropic, so it is not offered a second time.
+    pub elsewhere: bool,
     /// The input field whose text is worth showing while it is still being written.
     pub streams: Option<&'static str>,
 }
 
 impl Verb {
     pub fn new(name: &'static str, kind: Kind, doing: &'static str, does: &'static str, input: Value) -> Verb {
-        Verb { name, does, doing, kind, input, hidden: false, streams: None }
+        Verb { name, does, doing, kind, input, hidden: false, elsewhere: false, streams: None }
     }
     pub fn hidden(mut self) -> Verb {
         self.hidden = true;
+        self
+    }
+    pub fn elsewhere(mut self) -> Verb {
+        self.elsewhere = true;
         self
     }
     pub fn streams(mut self, field: &'static str) -> Verb {
@@ -171,7 +178,7 @@ impl Registry {
     /// Every verb as a tool definition for the model. Tool names cannot hold a dot, so
     /// "calendar.move" is offered as "calendar_move".
     pub fn tools(&self) -> Value {
-        let mut names: Vec<&String> = self.verbs.iter().filter(|(_, (_, verb))| !verb.hidden).map(|(name, _)| name).collect();
+        let mut names: Vec<&String> = self.verbs.iter().filter(|(_, (_, verb))| !verb.hidden && !verb.elsewhere).map(|(name, _)| name).collect();
         names.sort();
         names
             .into_iter()

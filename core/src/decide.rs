@@ -81,6 +81,14 @@ pub fn words(text: &str) -> Vec<String> {
     clean.split_whitespace().map(|w| w.trim_matches(':').to_string()).filter(|w| !w.is_empty()).collect()
 }
 
+/// Whether two names can be the same person: every word of one is in the other, so "Maya" is
+/// "Maya Chen" and "Sam Chen" is not.
+pub fn same_name(a: &str, b: &str) -> bool {
+    let (a, b) = (words(a), words(b));
+    let within = |a: &[String], b: &[String]| !a.is_empty() && a.iter().all(|w| b.contains(w));
+    within(&a, &b) || within(&b, &a)
+}
+
 pub struct Rulebook;
 
 impl Rulebook {
@@ -95,6 +103,11 @@ impl Rulebook {
         let all = |set: &[&str]| !said.is_empty() && said.iter().all(|w| set.contains(&w.as_str()));
         let any = |set: &[&str]| said.iter().any(|w| set.contains(&w.as_str()));
 
+        // "Send it?" asks, and "don't cancel it" wants the opposite of what "cancel" says
+        let negated = any(&["dont", "not"]) || (any(&["never"]) && !any(&["mind"]));
+        if heard.contains('?') || (negated && any(&["cancel", "stop", "leave"])) {
+            return vec![0.1, 0.05, 0.85];
+        }
         if any(&REFUSE) || any(&["no", "nope", "leave"]) {
             // "no, send it" says both things, so it is neither
             let mixed = any(&["send", "do"]) && !any(&REFUSE);
@@ -141,9 +154,15 @@ mod tests {
         for no in ["Don't send that", "No.", "not now", "never mind", "Do not send it", "cancel that", "leave it"] {
             assert_eq!(reply(no), Some(1), "{no}");
         }
-        for neither in ["", "No, wait, send it", "no send it", "Send it to Maya", "Yes but make it shorter", "make it shorter", "okay", "looks good", "send it tomorrow", "yes no", "I didn't say send it"] {
+        for neither in ["", "No, wait, send it", "no send it", "Send it to Maya", "Yes but make it shorter", "make it shorter", "okay", "looks good", "send it tomorrow", "yes no", "I didn't say send it", "Send it?", "Sure?", "Don't cancel it", "Don't stop, send it"] {
             assert_eq!(reply(neither), None, "{neither}");
         }
+    }
+
+    #[test]
+    fn a_first_name_is_the_same_person_and_a_shared_one_is_not() {
+        assert!(same_name("maya", "Maya Chen") && same_name("Maya Chen <maya@studio.example>", "Maya Chen"));
+        assert!(!same_name("Sam Chen", "Maya Chen") && !same_name("", "Maya Chen"));
     }
 
     #[test]

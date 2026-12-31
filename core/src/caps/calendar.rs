@@ -6,7 +6,8 @@
 //! visible until they do, and the event says whether they have even been asked.
 
 use crate::capability::{Capability, Kind, Outcome, Verb, input};
-use crate::date::Date;
+use crate::date::{Date, mentioned};
+use crate::decide::{same_name, words};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -74,8 +75,15 @@ struct Restore {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Asks {
+    to: String,
+    said: String,
+    today: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Asked {
-    who: String,
+    id: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,6 +101,17 @@ fn clock(time: &str) -> Result<u32, String> {
 
 fn label(day: &str) -> Result<String, String> {
     Date::parse(day).map(Date::short).ok_or_else(|| format!("{day} is not a date like 2027-01-15."))
+}
+
+impl Entry {
+    /// Whether these words name the slot this event is at now: its day, its date or its time.
+    fn is_named_in(&self, said: &str, today: Date) -> bool {
+        let Some(day) = Date::parse(&self.day) else { return false };
+        let (heard, long) = (words(said), words(&day.long())); // friday, 15, january
+        let number = heard.iter().any(|w| w.trim_end_matches(char::is_alphabetic) == long[1]);
+        let month = heard.iter().any(|w| w.len() >= 3 && long[2].starts_with(w.as_str()));
+        heard.contains(&long[0]) || (number && month) || mentioned(said, today).contains(&day) || said.contains(&self.time)
+    }
 }
 
 impl Calendar {
@@ -186,8 +205,9 @@ impl Capability for Calendar {
             Verb::new("all", Kind::Read, "Reading your calendar", "", object(json!({}))).hidden(),
             Verb::new("plan", Kind::Read, "Checking for a free slot", "", object(json!({ "id": text, "day": text, "time": text }))).hidden(),
             Verb::new("restore", Kind::Change, "Putting it back", "", object(json!({}))).hidden(),
-            Verb::new("asked", Kind::Change, "Noting who was asked", "", object(json!({ "who": text }))).hidden(),
-            Verb::new("load", Kind::Read, "Reading your calendar", "", object(json!({}))).hidden(),
+            Verb::new("asks", Kind::Read, "Reading your calendar", "", object(json!({ "to": text, "said": text, "today": text }))).hidden(),
+            Verb::new("asked", Kind::Change, "Noting who was asked", "", object(json!({ "id": text }))).hidden(),
+            Verb::new("load", Kind::Change, "Reading your calendar", "", object(json!({}))).hidden(),
         ]
     }
 
@@ -243,10 +263,17 @@ impl Capability for Calendar {
                 (entry.day, entry.time, entry.asking) = (a.day, a.time, a.asking);
                 Ok(Outcome::new(format!("{} is back on {} {}", entry.title, label(&entry.day)?, entry.time), json!(entry)))
             }
+            // Which moves a message asks about: those waiting on whoever it went to, if it names
+            // where they would land. A message to them about something else asks nothing.
+            "asks" => {
+                let a: Asks = input(args)?;
+                let today = Date::parse(&a.today).ok_or("That is not a date.")?;
+                let about = self.entries.iter().filter(|e| e.asking.as_ref().is_some_and(|x| same_name(&a.to, &x.who)) && e.is_named_in(&a.said, today));
+                Ok(Outcome::new("", about.map(|e| json!(e.id)).collect()))
+            }
             "asked" => {
                 let a: Asked = input(args)?;
-                let who = a.who.to_lowercase();
-                for asking in self.entries.iter_mut().filter_map(|e| e.asking.as_mut()).filter(|x| who.contains(&x.who.to_lowercase())) {
+                if let Some(asking) = &mut self.entry(&a.id)?.asking {
                     asking.asked = true;
                 }
                 Ok(Outcome::new("", Value::Null))

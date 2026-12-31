@@ -12,10 +12,10 @@
 use crate::capability::{Kind, Preview, Registry};
 use crate::caps::{calendar::Calendar, files::Files, mail::Mail, tasks::Tasks, web::Web, writing::Writing};
 use crate::date::{Date, mentioned};
-use crate::decide::{Ask, Decisions, Question, Rulebook, Tally};
+use crate::decide::{Ask, Decisions, Question, Rulebook, Tally, words};
 use crate::journal::{Call, Journal, MomentView};
 use crate::model::{Model, ModelEvent, Request, ToolResult};
-use crate::reflex::{Act, Heard, Item, Setting, gist, understand};
+use crate::reflex::{Act, Heard, Item, Setting, understand, worth_asking};
 use crate::stage::{Patch, Stage};
 use crate::view::{self, agreement, read, text};
 use serde::{Deserialize, Serialize};
@@ -41,8 +41,9 @@ pub enum Command {
     },
     /// The key has gone down. Nothing has been heard yet.
     Listen,
-    /// The answer to a hold.
-    Answer { yes: bool },
+    /// The answer to a hold. With the `id` of the message it is about, it counts only while
+    /// that message is the one on show.
+    Answer { yes: bool, #[serde(default)] id: Option<u64> },
     /// A direct touch: run this verb now, without the model.
     Touch { verb: String, #[serde(default)] args: Value },
     Back,
@@ -79,8 +80,9 @@ pub enum Event {
     Trace { text: String, verb: Option<String>, ms: Option<f64> },
     Patch { patch: Patch },
     Moments { list: Vec<MomentView> },
-    /// Luna has stopped and is waiting for a yes. `more` counts others waiting behind this one.
-    Hold { hold: Preview, more: usize },
+    /// Luna has stopped and is waiting for a yes. `id` names this exact message, and new words
+    /// get a new one. `more` counts others waiting behind it.
+    Hold { id: u64, hold: Preview, more: usize },
     Held { yes: bool },
 }
 
@@ -116,12 +118,36 @@ enum Showing {
     Page(String, String),
 }
 
+/// An irreversible call waiting for the person.
+struct Held {
+    id: u64,
+    call: Call,
+    /// For a message that puts right an undone moment: that moment.
+    corrects: Option<u64>,
+}
+
+/// What Luna has made of the sentence being spoken. All of it is dropped if the sentence is.
+#[derive(Default)]
+struct Sentence {
+    /// The last thing pointed at.
+    pointed: Option<String>,
+    /// What was showing before, while a guess is showing instead.
+    guessed_over: Option<Option<Showing>>,
+    early: Option<Early>,
+    earlies: u32,
+    early_at: Option<Instant>,
+}
+
 /// A question already put to the model while the person was still talking.
 struct Early {
-    gist: Vec<String>,
+    asked: Asked,
     /// What the model has answered so far, kept back until the sentence is finished.
     kept: Vec<ModelEvent>,
 }
+
+/// Everything an answer from the model rests on: every word, what was understood, and what
+/// "it" meant.
+type Asked = (Vec<String>, Heard, Option<String>);
 
 pub struct Session {
     stage: Stage,
@@ -129,8 +155,7 @@ pub struct Session {
     journal: Journal,
     decisions: Decisions,
     showing: Option<Showing>,
-    /// What was there before this sentence, while a guess is showing instead.
-    guessed_over: Option<Option<Showing>>,
+    sentence: Sentence,
     /// What "it" means: the last thing pointed at, named or changed.
     focus: Option<String>,
     /// The last few exchanges, so a follow-up makes sense to the model.
@@ -147,15 +172,15 @@ pub struct Session {
     results: Option<Sender<Vec<ToolResult>>>,
     batch: Vec<ToolResult>,
     label: Option<String>,
-    early: Option<Early>,
-    earlies: u32,
-    early_at: Option<Instant>,
-    /// Irreversible calls waiting for the person, the one on show first.
-    holds: VecDeque<Call>,
-    /// The draft on show has been asked to change and has not changed yet.
-    redrafting: bool,
-    /// The model has written a message in this turn.
-    drafted: bool,
+    /// Messages waiting for the person, the one on show first.
+    holds: VecDeque<Held>,
+    /// How many messages there have been, which numbers the next one.
+    held: u64,
+    /// Something was asked of Luna, or said by it, since the message on show went up. A yes or
+    /// a no may then be about that, or meant for new words that never came.
+    overtaken: bool,
+    /// How many messages the model has written in this turn.
+    written: usize,
 }
 
 impl Session {
@@ -168,7 +193,7 @@ impl Session {
             journal: Journal::default(),
             decisions: Decisions::new(Rulebook),
             showing: None,
-            guessed_over: None,
+            sentence: Sentence::default(),
             focus: None,
             history: VecDeque::new(),
             reply: String::new(),
@@ -182,12 +207,10 @@ impl Session {
             results: None,
             batch: Vec::new(),
             label: None,
-            early: None,
-            earlies: 0,
-            early_at: None,
             holds: VecDeque::new(),
-            redrafting: false,
-            drafted: false,
+            held: 0,
+            overtaken: false,
+            written: 0,
         };
         (session, rx)
     }
@@ -231,7 +254,7 @@ impl Session {
     pub fn handle(&mut self, input: Input) {
         match input {
             Input::Command(command) => self.command(command),
-            Input::Model { turn, event } if turn == self.turn => match &mut self.early {
+            Input::Model { turn, event } if turn == self.turn => match &mut self.sentence.early {
                 Some(early) => early.kept.push(event),
                 None => self.model_event(event),
             },
@@ -248,7 +271,7 @@ impl Session {
                 self.set_state(State::Listening);
                 self.model.warm();
             }
-            Command::Answer { yes } => self.answer(yes),
+            Command::Answer { yes, id } => self.answer(yes, id),
             Command::Touch { verb, args } => self.touch(verb, args),
             Command::Back => self.back(),
             Command::Forward => self.forward(),
@@ -259,7 +282,7 @@ impl Session {
             }
             Command::Dismiss => {
                 self.cut();
-                self.guessed_over = None;
+                self.sentence = Sentence::default();
                 self.show(None);
                 self.rest(State::Idle);
             }
@@ -267,11 +290,14 @@ impl Session {
                 let loaded = Date::parse(&today).ok_or_else(|| "That is not a date.".to_string()).and_then(|day| self.caps.call("calendar.load", &json!({ "events": events })).map(|_| day));
                 match loaded {
                     Ok(day) => {
+                        self.cut();
+                        self.sentence = Sentence::default();
+                        self.drop_holds(|_| true); // they were about the calendar that is gone
                         self.show(None);
                         (self.today, self.focus, self.journal) = (day, None, Journal::default());
                         self.history.clear();
-                        self.holds.clear();
                         (self.emit)(Event::Moments { list: Vec::new() });
+                        self.rest(State::Idle);
                     }
                     Err(why) => (self.emit)(Event::Trouble { text: format!("I could not read that calendar. {why}") }),
                 }
@@ -299,53 +325,58 @@ impl Session {
         }
         (self.emit)(Event::Heard { text: heard.clone(), done });
         if pointing.is_some() {
-            self.focus = pointing;
+            self.sentence.pointed = pointing;
         }
 
         if done && !self.holds.is_empty() {
-            match self.decisions.ask(&Question { ask: Ask::HoldReply, heard: &heard, options: &["yes", "no", "edit"] }, true) {
-                Some(0) => return self.answer(true),
-                Some(1) => return self.answer(false),
-                _ => {} // not a plain yes or no: a question, another request, or a change to the draft
+            // anything but a plain yes or no is a question, another request, or a change to the draft
+            if let Some(reply @ (0 | 1)) = self.decisions.ask(&Question { ask: Ask::HoldReply, heard: &heard, options: &["yes", "no", "edit"] }, true) {
+                self.unguess();
+                return if self.overtaken { self.still_waiting() } else { self.answer(reply == 0, None) };
             }
         }
 
         let items = self.items();
-        let setting = Setting { today: self.today, items: &items, focus: self.focus.as_deref() };
+        let focus = self.sentence.pointed.clone().or_else(|| self.focus.clone());
+        let setting = Setting { today: self.today, items: &items, focus: focus.as_deref() };
         let understood = understand(&heard, &setting, &mut self.decisions, done);
-        self.mark(&heard, &items, &understood);
-        if done { self.finish(heard, understood) } else { self.guess(&heard, &understood) }
+        let focus = self.mark(&heard, &items, &understood).or(focus);
+        if done {
+            self.focus = focus;
+            self.finish(heard, understood);
+        } else {
+            self.guess(&heard, understood, focus);
+        }
     }
 
     /// Everything a sentence could be about.
     fn items(&mut self) -> Vec<Item> {
         let mut items = Vec::new();
-        for (verb, is_task) in [("calendar.all", false), ("tasks.list", true)] {
+        for verb in ["calendar.all", "tasks.list"] {
             for item in read(&mut self.caps, verb, json!({})) {
-                items.push(Item { id: text(&item, "id").into(), title: text(&item, "title").into(), is_task });
+                let hour = text(&item, "time").split(':').next().and_then(|h| h.parse().ok());
+                items.push(Item { id: text(&item, "id").into(), title: text(&item, "title").into(), at: Date::parse(text(&item, "day")).zip(hour) });
             }
         }
         items
     }
 
-    /// Lights up what the words are about, and remembers it as what "it" means.
-    fn mark(&mut self, heard: &str, items: &[Item], understood: &Heard) {
+    /// Lights up what the words are about, and returns it: it is what "it" means from here on.
+    fn mark(&mut self, heard: &str, items: &[Item], understood: &Heard) -> Option<String> {
         let titles: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
         let found = match &understood.act {
             Some(Act::Move { id, .. } | Act::Tick(id) | Act::When(id)) => Some(id.clone()),
             _ => self.decisions.ask(&Question { ask: Ask::WhichItem, heard, options: &titles }, false).map(|i| items[i].id.clone()),
         };
         (self.emit)(Event::Mark { id: found.clone() });
-        if found.is_some() {
-            self.focus = found;
-        }
+        found
     }
 
     /// Half a sentence: show where it seems to be going, change nothing.
-    fn guess(&mut self, heard: &str, understood: &Heard) {
+    fn guess(&mut self, heard: &str, understood: Heard, focus: Option<String>) {
         match &understood.act {
             Some(Act::Day(day)) => {
-                self.guessed_over.get_or_insert(self.showing.clone());
+                self.sentence.guessed_over.get_or_insert(self.showing.clone());
                 self.show(Some(Showing::Day(*day)));
             }
             Some(Act::Move { id, day, time }) => {
@@ -357,35 +388,36 @@ impl Session {
         }
 
         // Ask the model early, a few times a sentence at most, and never about a word or two.
-        let gist = gist(heard);
-        let worth_it = !understood.rest.is_empty() && gist.len() >= 3;
-        let news = self.early.as_ref().is_none_or(|e| e.gist != gist);
-        let paced = self.early_at.is_none_or(|at| at.elapsed() >= Duration::from_millis(350));
-        if worth_it && news && paced && self.earlies < 4 && self.holds.is_empty() {
-            self.earlies += 1;
-            self.early_at = Some(Instant::now());
-            self.ask_model(heard, understood);
-            self.early = Some(Early { gist, kept: Vec::new() });
+        let worth_it = !understood.rest.is_empty() && worth_asking(heard);
+        let paced = self.sentence.early_at.is_none_or(|at| at.elapsed() >= Duration::from_millis(350));
+        let asked: Asked = (words(heard), understood, focus);
+        let news = self.sentence.early.as_ref().is_none_or(|e| e.asked != asked);
+        if worth_it && news && paced && self.sentence.earlies < 4 && self.holds.is_empty() {
+            self.sentence.earlies += 1;
+            self.sentence.early_at = Some(Instant::now());
+            self.ask_model(heard, &asked.1, asked.2.as_deref());
+            self.sentence.early = Some(Early { asked, kept: Vec::new() });
         }
     }
 
     /// The whole sentence is in. Guesses that do not fit it are dropped; then Luna acts.
     fn finish(&mut self, heard: String, mut understood: Heard) {
-        (self.earlies, self.early_at) = (0, None);
+        let sentence = std::mem::take(&mut self.sentence);
+        let asked: Asked = (words(&heard), understood.clone(), self.focus.clone());
+        let early = sentence.early.filter(|e| e.asked == asked && !understood.rest.is_empty());
         if matches!(understood.act, Some(Act::Move { .. })) && !self.holds.is_empty() && understood.rest.is_empty() {
             understood.rest = "change the waiting message to match".into();
         }
-        let early = self.early.take().filter(|e| e.gist == gist(&heard) && !understood.rest.is_empty());
         if early.is_none() {
             self.cut();
             if !understood.rest.is_empty() {
-                self.ask_model(&heard, &understood); // before the act, so both see the same calendar
+                let focus = self.focus.clone();
+                self.ask_model(&heard, &understood, focus.as_deref()); // before the act, so both see the same calendar
             }
         }
-        if !matches!(understood.act, Some(Act::Day(_))) {
-            self.unguess();
+        if let Some(before) = sentence.guessed_over.filter(|_| !matches!(understood.act, Some(Act::Day(_)))) {
+            self.show(before);
         }
-        self.guessed_over = None;
 
         match understood.act {
             Some(Act::Undo) => return self.back(),
@@ -420,7 +452,7 @@ impl Session {
             return self.rest(State::Done);
         }
         self.remember(heard, "still working on it".into());
-        self.redrafting = !self.holds.is_empty();
+        self.overtaken = !self.holds.is_empty();
         self.set_state(State::Working);
         for event in early.map(|e| e.kept).unwrap_or_default() {
             self.model_event(event);
@@ -442,7 +474,7 @@ impl Session {
 
     /* ---- asking the model ---- */
 
-    fn ask_model(&mut self, utterance: &str, understood: &Heard) {
+    fn ask_model(&mut self, utterance: &str, understood: &Heard, focus: Option<&str>) {
         self.turn += 1;
         self.live.store(self.turn, Ordering::SeqCst);
         let (results, results_rx) = channel();
@@ -450,9 +482,9 @@ impl Session {
         self.batch.clear();
         self.reply.clear();
         self.label = None;
-        self.drafted = false;
+        self.written = 0;
 
-        let request = Request { context: self.context(utterance, understood), utterance: utterance.into(), tools: self.caps.tools() };
+        let request = Request { context: self.context(utterance, understood, focus), utterance: utterance.into(), tools: self.caps.tools() };
         let (model, inbox, live, turn) = (self.model.clone(), self.inbox.clone(), self.live.clone(), self.turn);
         std::thread::spawn(move || {
             let emit = |event| live.load(Ordering::SeqCst) == turn && inbox.send(Input::Model { turn, event }).is_ok();
@@ -463,7 +495,7 @@ impl Session {
     /// Everything the model would otherwise have to ask for, and nothing it does not need:
     /// today, any day that was mentioned, what "it" is, what was just said, and what Luna is
     /// already doing about it.
-    fn context(&mut self, utterance: &str, understood: &Heard) -> String {
+    fn context(&mut self, utterance: &str, understood: &Heard, focus: Option<&str>) -> String {
         let mut out = format!("Today is {} ({}).\n", self.today.long(), self.today.iso());
         let mut days = vec![self.today];
         if let Some(Showing::Day(day)) = &self.showing {
@@ -501,11 +533,11 @@ impl Session {
                 out += &format!("- They said \"{said}\". Luna: {reply}\n");
             }
         }
-        if let Some(focus) = &self.focus {
+        if let Some(focus) = focus {
             out += &format!("\n\"It\" most likely means [{focus}].\n");
         }
         if let Some(draft) = self.holds.front() {
-            out += &format!("\nThis message is written and waiting for their yes. It has not been sent: {}\n", draft.args);
+            out += &format!("\nThis message is written and waiting for their yes. It has not been sent: {}\n", draft.call.args);
         }
         if let Some(Act::Move { id, day, time }) = &understood.act {
             if let Some((plan, glance)) = self.plan(id, *day, time.as_deref()) {
@@ -520,6 +552,7 @@ impl Session {
         match event {
             ModelEvent::Text(text) => {
                 self.reply += &text;
+                self.overtaken = !self.holds.is_empty();
                 (self.emit)(Event::Say { text });
             }
             ModelEvent::Failed(text) => (self.emit)(Event::Trouble { text }),
@@ -529,17 +562,11 @@ impl Session {
                 }
             }
             ModelEvent::Call { id, verb, args } => {
-                if self.caps.verb(&verb).is_some_and(|v| v.kind == Kind::Irreversible) {
-                    self.drafted = true;
-                    if std::mem::take(&mut self.redrafting) {
-                        self.holds.pop_front(); // this is the new version of the draft on show
-                        self.holds.push_front(Call { verb, args });
-                    } else {
-                        self.holds.push_back(Call { verb, args });
-                    }
-                    self.show_hold();
+                let offered = self.caps.verb(&verb).filter(|v| !v.hidden).map(|v| v.kind);
+                if offered == Some(Kind::Irreversible) {
+                    self.hold_written(Call { verb, args });
                 } else {
-                    let outcome = self.exec(&verb, &args);
+                    let outcome = if offered.is_some() { self.exec(&verb, &args) } else { Err(format!("There is no verb called {verb}.")) };
                     if let Some(item) = args.get("id").and_then(Value::as_str) {
                         self.focus = Some(item.into());
                     }
@@ -550,7 +577,7 @@ impl Session {
                 }
             }
             // With a message waiting, the rest is between Luna and the person: no need to go back to the model.
-            ModelEvent::Round if self.drafted => self.end_turn(),
+            ModelEvent::Round if self.written > 0 => self.end_turn(),
             ModelEvent::Round => {
                 if let Some(results) = &self.results {
                     let _ = results.send(std::mem::take(&mut self.batch));
@@ -563,10 +590,7 @@ impl Session {
     fn end_turn(&mut self) {
         self.cut();
         let reply = std::mem::take(&mut self.reply);
-        if !reply.is_empty() {
-            self.redrafting = false; // it answered in words instead, so the draft stands as it is
-        }
-        let reply = if self.drafted { "wrote a message and is waiting for a yes".into() } else if reply.is_empty() { "done".into() } else { reply };
+        let reply = if self.written > 0 { "wrote a message and is waiting for a yes".into() } else if reply.is_empty() { "done".into() } else { reply };
         if let Some((_, last)) = self.history.back_mut() {
             *last = reply;
         }
@@ -626,7 +650,8 @@ impl Session {
 
     fn touch(&mut self, verb: String, args: Value) {
         if self.caps.verb(&verb).is_some_and(|v| v.kind == Kind::Irreversible) {
-            self.holds.push_back(Call { verb, args });
+            let held = self.held(Call { verb, args }, None);
+            self.holds.push_back(held);
             self.show_hold();
             return self.rest(State::Hold);
         }
@@ -645,31 +670,75 @@ impl Session {
 
     /* ---- holds ---- */
 
+    fn held(&mut self, call: Call, corrects: Option<u64>) -> Held {
+        self.held += 1;
+        Held { id: self.held, call, corrects }
+    }
+
+    /// Holds a message the model has written. It takes the place of one already waiting for the
+    /// same person. Otherwise it goes on top, because it is what the person has just asked for
+    /// and so what their next yes is about; the others wait behind it.
+    fn hold_written(&mut self, call: Call) {
+        let titled = |call: &Call| self.caps.preview(&call.verb, &call.args).map(|p| p.title);
+        let title = titled(&call);
+        let older = self.holds.iter().skip(self.written).position(|h| titled(&h.call) == title);
+        if let Some(older) = older {
+            self.holds.remove(self.written + older);
+        }
+        let held = self.held(call, None);
+        self.holds.insert(self.written.min(self.holds.len()), held);
+        self.written += 1;
+        self.offer();
+    }
+
+    /// Puts the question about the first message, so that the next yes is an answer to it.
+    fn offer(&mut self) {
+        self.overtaken = false;
+        self.show_hold();
+    }
+
     fn show_hold(&mut self) {
-        let shown = self.holds.front().and_then(|call| self.caps.preview(&call.verb, &call.args));
-        if let Some(hold) = shown {
-            (self.emit)(Event::Hold { hold, more: self.holds.len() - 1 });
+        let shown = self.holds.front().and_then(|held| Some((held.id, self.caps.preview(&held.call.verb, &held.call.args)?)));
+        if let Some((id, hold)) = shown {
+            (self.emit)(Event::Hold { id, hold, more: self.holds.len() - 1 });
         }
     }
 
-    fn answer(&mut self, yes: bool) {
-        self.cut();
-        if yes && std::mem::take(&mut self.redrafting) {
-            // They asked for a change that never arrived. Do not send the old words on a yes meant for new ones.
-            (self.emit)(Event::Trouble { text: "The message has not changed yet. Say “send it” again to send it as it is.".into() });
-            self.show_hold();
-            return self.rest(State::Hold);
+    /// Lets go of some messages unsent, and shows the next one that is still waiting.
+    fn drop_holds(&mut self, which: impl Fn(&Held) -> bool) {
+        let before = self.holds.len();
+        self.holds.retain(|held| !which(held));
+        if self.holds.len() < before {
+            (self.emit)(Event::Held { yes: false });
+            self.offer();
         }
-        let Some(call) = self.holds.pop_front() else { return };
-        self.redrafting = false;
+    }
+
+    /// A yes or a no that may not have been meant for the message on show. Nothing is sent or
+    /// dropped on it; the question is put again.
+    fn still_waiting(&mut self) {
+        self.cut();
+        (self.emit)(Event::Trouble { text: "The message has not changed yet and is still waiting. Say “send it” to send it as it is.".into() });
+        self.offer();
+        self.rest(State::Hold);
+    }
+
+    fn answer(&mut self, yes: bool, id: Option<u64>) {
+        if self.holds.front().is_none_or(|held| id.is_some_and(|id| id != held.id)) {
+            return; // nothing is waiting, or not the message this was about
+        }
+        if yes && self.overtaken {
+            return self.still_waiting();
+        }
+        self.cut();
+        let Some(Held { call, .. }) = self.holds.pop_front() else { return };
         (self.emit)(Event::Held { yes });
         if yes {
-            let to = text(&call.args, "to").to_string();
             let practice = self.caps.preview(&call.verb, &call.args).is_some_and(|p| p.practice);
             match self.exec(&call.verb, &call.args) {
-                Ok((_, summary)) => {
+                Ok((sent, summary)) => {
                     self.commit(true);
-                    let _ = self.caps.call("calendar.asked", &json!({ "who": to }));
+                    self.note_asked(&call, text(&sent, "to"));
                     self.refresh();
                     self.line(summary.clone(), if practice { "practice only" } else { "gone" });
                     self.remember("send it".into(), summary);
@@ -680,24 +749,35 @@ impl Session {
             (self.emit)(Event::Trace { text: "Put away. Nothing was sent.".into(), verb: None, ms: None });
             self.remember("not now".into(), "put the message away unsent".into());
         }
-        self.show_hold(); // the next one, if any
+        self.offer(); // the next one, if any
         self.rest(State::Done);
+    }
+
+    /// Notes which moves a message that has just gone asked about, on the calendar and with the
+    /// moments that made them.
+    fn note_asked(&mut self, message: &Call, to: &str) {
+        let said = format!("{} {}", text(&message.args, "subject"), text(&message.args, "body"));
+        for id in read(&mut self.caps, "calendar.asks", json!({ "to": to, "said": said, "today": self.today.iso() })) {
+            let asked = Call { verb: "calendar.asked".into(), args: json!({ "id": id }) };
+            if self.caps.call(&asked.verb, &asked.args).is_ok() {
+                self.journal.sent_about(id.as_str().unwrap_or_default(), message, asked);
+            }
+        }
     }
 
     /* ---- time ---- */
 
     fn back(&mut self) {
         self.cut();
-        while self.holds.pop_front().is_some() {
-            (self.emit)(Event::Held { yes: false }); // a message about a change that is going away goes with it
-        }
+        self.drop_holds(|held| held.corrects.is_none()); // a message about a change that is going away goes with it
         let Some(pulled) = self.journal.back() else { return self.rest(State::Idle) };
         self.replay(&pulled.undo);
         self.told("Undone", pulled.label);
         // Something already sent cannot be pulled back, so offer to put it right.
-        if let Some(sent) = pulled.out_of_date {
+        for sent in pulled.out_of_date {
             if let Some(args) = self.caps.correction(&sent.verb, &sent.args) {
-                self.holds.push_back(Call { verb: sent.verb, args });
+                let held = self.held(Call { verb: sent.verb, args }, Some(pulled.id));
+                self.holds.push_back(held);
                 self.show_hold();
             }
         }
@@ -706,7 +786,8 @@ impl Session {
 
     fn forward(&mut self) {
         self.cut();
-        if let Some((label, calls)) = self.journal.forward() {
+        if let Some((id, label, calls)) = self.journal.forward() {
+            self.drop_holds(|held| held.corrects == Some(id)); // the message it was to put right is true again
             self.replay(&calls);
             self.told("Done again", label);
         }
@@ -741,14 +822,13 @@ impl Session {
         self.live.store(self.turn, Ordering::SeqCst);
         self.results = None; // the model's thread wakes, finds nobody listening, and ends
         self.batch.clear();
-        self.early = None;
+        self.sentence.early = None;
         self.commit(false);
     }
 
     /// Takes down a guess and puts back what was there before the sentence began.
     fn unguess(&mut self) {
-        (self.earlies, self.early_at) = (0, None);
-        if let Some(before) = self.guessed_over.take() {
+        if let Some(before) = std::mem::take(&mut self.sentence).guessed_over {
             self.show(before);
         }
     }

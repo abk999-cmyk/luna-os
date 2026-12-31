@@ -190,7 +190,7 @@ fn nothing_but_a_plain_yes_sends() {
 fn a_yes_never_reaches_words_that_are_being_replaced() {
     let answers = || vec![vec![message("Brightsmile Dental", "Friday?"), ModelEvent::Round]];
     // before the new words arrive, a yes by touch, by voice, or half spoken sends nothing
-    for yes in [vec![Command::Answer { yes: true }], vec![hear("Send it", true, None)], vec![hear("Send", false, None), hear("Send it", true, None)], vec![Command::Listen, hear("Send it", true, None)]] {
+    for yes in [vec![Command::Answer { yes: true, id: None }], vec![hear("Send it", true, None)], vec![hear("Send", false, None), hear("Send it", true, None)], vec![Command::Listen, hear("Send it", true, None)]] {
         let mut rig = Rig::scripted(answers());
         rig.up_to_the_hold();
         rig.put(Input::Command(hear("Make it shorter", true, None)));
@@ -223,12 +223,12 @@ fn two_messages_need_two_answers() {
 
 #[test]
 fn a_yes_with_nothing_waiting_sends_nothing() {
-    for away in [Command::Back, Command::Answer { yes: false }, Command::Calendar { today: "2027-01-12".into(), events: json!([]) }] {
+    for away in [Command::Back, Command::Answer { yes: false, id: None }, Command::Calendar { today: "2027-01-12".into(), events: json!([]) }] {
         let mut rig = Rig::quiet();
         rig.up_to_the_hold();
         rig.send(away.clone());
         rig.say("Send it");
-        rig.send(Command::Answer { yes: true });
+        rig.send(Command::Answer { yes: true, id: None });
         assert_eq!(rig.sent(), 0, "{away:?}");
     }
 }
@@ -416,8 +416,8 @@ fn walk(seed: u64, steps: usize) {
             5 | 6 => [Command::Back, hear("Undo that", true, None)][dice.roll(2)].clone(),
             7 => Command::Forward,
             8 => Command::Touch { verb: "mail.send".into(), args: json!({ "to": dice.pick(&["Maya", "Brightsmile Dental", "Sam"]), "subject": "Hello", "body": "Hello" }) },
-            9 => [Command::Answer { yes: true }, hear("Yes, send it", true, None)][dice.roll(2)].clone(),
-            10 => [Command::Answer { yes: false }, hear("Make it shorter", true, None)][dice.roll(2)].clone(),
+            9 => [Command::Answer { yes: true, id: None }, hear("Yes, send it", true, None)][dice.roll(2)].clone(),
+            10 => [Command::Answer { yes: false, id: None }, hear("Make it shorter", true, None)][dice.roll(2)].clone(),
             11 => hear(dice.pick(&DAYS), true, None),
             12 => Command::Dismiss,
             _ => hear(dice.pick(&["Move the dentist to Friday and tell them", "What's on tomorrow", "Undo that", "What about the gym this afternoon"]), false, None),
@@ -504,7 +504,6 @@ impl Rig {
 /* ======== Breaks: sending ======== */
 
 #[test]
-#[ignore = "break: a yes to a question Luna just asked sends the waiting message"]
 fn a_yes_to_lunas_own_question_is_not_a_yes_to_the_message() {
     // the model is told to ask one short question when it is unsure (claude.rs, SYSTEM)
     let mut rig = Rig::scripted(vec![vec![words("Do you mean Thursday’s walkthrough?")]]);
@@ -515,7 +514,6 @@ fn a_yes_to_lunas_own_question_is_not_a_yes_to_the_message() {
 }
 
 #[test]
-#[ignore = "break: \"Send it?\" and \"Sure?\" are taken as a yes"]
 fn asking_whether_to_send_is_not_a_yes() {
     let sends = |reply: &&str| {
         let mut rig = Rig::quiet();
@@ -528,7 +526,6 @@ fn asking_whether_to_send_is_not_a_yes() {
 }
 
 #[test]
-#[ignore = "break: a rewrite that fails after a few words lets the old message go"]
 fn a_failed_rewrite_never_sends_the_old_words() {
     let mut rig = Rig::scripted(vec![vec![words("Making it shorter."), ModelEvent::Failed("I could not reach the model.".into())]]);
     rig.up_to_the_hold();
@@ -538,7 +535,6 @@ fn a_failed_rewrite_never_sends_the_old_words() {
 }
 
 #[test]
-#[ignore = "break: \"Don't cancel it\" throws the message away"]
 fn asking_to_keep_a_message_keeps_it() {
     for reply in ["Don't cancel it", "Do not cancel that", "Don't stop, send it"] {
         let mut rig = Rig::quiet();
@@ -549,7 +545,6 @@ fn asking_to_keep_a_message_keeps_it() {
 }
 
 #[test]
-#[ignore = "break: asking for a second message replaces the one already waiting"]
 fn a_second_message_waits_behind_the_first() {
     let mut rig = Rig::scripted(vec![vec![message("Maya", "I am running late."), ModelEvent::Round]]);
     rig.up_to_the_hold();
@@ -559,7 +554,6 @@ fn a_second_message_waits_behind_the_first() {
 }
 
 #[test]
-#[ignore = "break: after an undo, a yes is refused because of an older rewrite"]
 fn a_yes_to_a_correction_is_taken() {
     let mut rig = Rig::quiet();
     rig.up_to_the_hold();
@@ -573,7 +567,6 @@ fn a_yes_to_a_correction_is_taken() {
 }
 
 #[test]
-#[ignore = "break: loading a calendar drops a waiting message without telling the face"]
 fn a_message_dropped_by_a_new_calendar_leaves_the_screen() {
     let mut rig = Rig::quiet();
     rig.up_to_the_hold();
@@ -585,7 +578,6 @@ fn a_message_dropped_by_a_new_calendar_leaves_the_screen() {
 /* ======== Breaks: the model reaching further than it is offered ======== */
 
 #[test]
-#[ignore = "break: the model can wipe the calendar with a hidden verb, and undo cannot bring it back"]
 fn the_model_cannot_replace_the_calendar() {
     let mut rig = Rig::scripted(vec![vec![call("calendar.load", json!({ "events": [] })), ModelEvent::Round]]);
     let start = rig.world();
@@ -595,7 +587,6 @@ fn the_model_cannot_replace_the_calendar() {
 }
 
 #[test]
-#[ignore = "break: the model can move an event with undo's own verb, and undo then does nothing"]
 fn everything_the_model_changes_can_be_undone() {
     let mut rig = Rig::scripted(vec![vec![call("calendar.restore", json!({ "id": "ev-dentist", "day": FRIDAY, "time": "10:00", "asking": null })), ModelEvent::Round]]);
     let start = rig.world();
@@ -607,7 +598,6 @@ fn everything_the_model_changes_can_be_undone() {
 /* ======== Breaks: undo ======== */
 
 #[test]
-#[ignore = "break: undoing a tick offers to retract the dentist's message, and undoing the move does not"]
 fn a_correction_belongs_to_the_change_the_message_was_about() {
     let mut rig = Rig::quiet();
     rig.up_to_the_hold();
@@ -621,7 +611,6 @@ fn a_correction_belongs_to_the_change_the_message_was_about() {
 }
 
 #[test]
-#[ignore = "break: undoing a move offers to retract whatever message happened to go next"]
 fn undoing_a_move_does_not_retract_an_unrelated_message() {
     let mut rig = Rig::quiet();
     rig.say("Move the gym to Friday"); // nobody else is involved
@@ -632,7 +621,6 @@ fn undoing_a_move_does_not_retract_an_unrelated_message() {
 }
 
 #[test]
-#[ignore = "break: redo leaves the correction for the undo waiting, ready to send"]
 fn redo_takes_the_correction_away_again() {
     let mut rig = Rig::quiet();
     rig.up_to_the_hold();
@@ -644,14 +632,13 @@ fn redo_takes_the_correction_away_again() {
 }
 
 #[test]
-#[ignore = "break: redo says nobody was asked although the message went"]
 fn redo_remembers_who_was_asked() {
     let mut rig = Rig::quiet();
     rig.up_to_the_hold();
     rig.say("Send it");
     let asked = rig.prop("ev-dentist", "meta");
     rig.send(Command::Back);
-    rig.send(Command::Answer { yes: false }); // no correction goes
+    rig.send(Command::Answer { yes: false, id: None }); // no correction goes
     rig.send(Command::Forward);
     assert_eq!(rig.prop("ev-dentist", "meta"), asked);
 }
@@ -669,7 +656,6 @@ fn a_tap_while_luna_works_is_a_moment_of_its_own() {
 /* ======== Breaks: what the day says ======== */
 
 #[test]
-#[ignore = "break: a message to \"Maya\" goes, and her event still says nobody has asked her"]
 fn someone_who_was_written_to_has_been_asked() {
     for to in ["Maya", "maya@studio.example"] {
         let mut rig = Rig::quiet();
@@ -683,7 +669,6 @@ fn someone_who_was_written_to_has_been_asked() {
 }
 
 #[test]
-#[ignore = "break: any message to someone marks their moved events as asked"]
 fn an_unrelated_message_does_not_count_as_asking() {
     let mut rig = Rig::quiet();
     rig.say("Move the dentist to Friday");
@@ -721,7 +706,6 @@ fn a_moved_event_is_on_the_day_it_moved_to() {
 /* ======== Breaks: guesses ======== */
 
 #[test]
-#[ignore = "break: pointing at one thing, then another, moves the first"]
 fn an_early_answer_is_dropped_when_the_pointer_has_moved_on() {
     // a model that does what the context says: "it" is whatever was pointed at when it was asked
     let mut rig = Rig::new(|request| {
@@ -736,7 +720,6 @@ fn an_early_answer_is_dropped_when_the_pointer_has_moved_on() {
 }
 
 #[test]
-#[ignore = "break: the \"no\" at the end of a sentence is ignored when Luna has guessed early"]
 fn an_early_answer_is_checked_against_the_whole_sentence() {
     let mut rig = Rig::new(|request| vec![message("Maya", &request.utterance), ModelEvent::Round]);
     rig.put(Input::Command(hear("Tell Maya Friday is", false, None)));
@@ -746,7 +729,6 @@ fn an_early_answer_is_checked_against_the_whole_sentence() {
 }
 
 #[test]
-#[ignore = "break: a cancelled sentence changes what \"it\" means"]
 fn a_cancelled_sentence_leaves_it_alone() {
     let mut rig = Rig::quiet();
     rig.say("When is the dentist?");
@@ -759,11 +741,10 @@ fn a_cancelled_sentence_leaves_it_alone() {
 /* ======== Breaks: cutting in ======== */
 
 #[test]
-#[ignore = "break: a second tap on Send while Luna works stops the work and leaves it \"working\" for good"]
 fn an_answer_to_nothing_does_not_strand_luna() {
     let mut rig = Rig::scripted(vec![vec![words("Nothing else today.")]]);
     rig.put(Input::Command(hear("Is there anything else", true, None)));
-    rig.put(Input::Command(Command::Answer { yes: true }));
+    rig.put(Input::Command(Command::Answer { yes: true, id: None }));
     rig.stragglers();
     assert_ne!(rig.session.state(), State::Working, "nothing is running any more");
 }
@@ -783,7 +764,6 @@ fn a_message_cut_off_while_being_written_is_taken_down() {
 /* ======== Breaks: sentences the reflexes misread ======== */
 
 #[test]
-#[ignore = "break: \"Move the dentist to Friday. No, wait.\" moves the dentist"]
 fn taking_it_back_in_the_same_breath_is_heard() {
     let wrong = misread(&[
         ("Move the dentist to Friday. No, wait.", ""),
@@ -796,7 +776,6 @@ fn taking_it_back_in_the_same_breath_is_heard() {
 }
 
 #[test]
-#[ignore = "break: \"Did I send the invoice?\" ticks the invoice"]
 fn a_question_changes_nothing() {
     let wrong = misread(&[
         ("Did I send the invoice?", ""),
@@ -813,14 +792,12 @@ fn a_question_changes_nothing() {
 }
 
 #[test]
-#[ignore = "break: \"I put the dentist on Friday\" moves the dentist"]
 fn saying_what_happened_or_where_to_go_changes_nothing() {
     let wrong = misread(&[("I put the dentist on Friday", ""), ("I put it back", ""), ("Take me back", "")]);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
-#[ignore = "break: \"ten to three\" is heard as three o'clock"]
 fn a_spoken_time_is_the_time_that_was_said() {
     let wrong = misread(&[
         ("Move the dentist to ten to three", "Dentist → Tue 12 Jan 14:50"),
@@ -834,7 +811,6 @@ fn a_spoken_time_is_the_time_that_was_said() {
 }
 
 #[test]
-#[ignore = "break: \"the Tuesday design review\" moves to next Tuesday"]
 fn a_day_that_names_the_thing_is_not_where_it_goes() {
     let wrong = misread(&[
         ("Move the Tuesday design review to two", "Design review with Maya → Tue 12 Jan 14:00"),
@@ -845,7 +821,6 @@ fn a_day_that_names_the_thing_is_not_where_it_goes() {
 }
 
 #[test]
-#[ignore = "break: \"What time is it?\" is answered with the time of the dentist"]
 fn the_time_is_not_the_time_of_the_last_thing() {
     let mut rig = Rig::quiet();
     rig.say("When is the dentist?");

@@ -243,7 +243,7 @@ fn looking_at_something_else_does_not_disturb_a_held_message() {
     rig.send(Command::Dismiss);
     rig.send(Command::Cancel);
     assert_eq!((rig.session.state(), rig.sent()), (State::Hold, 0), "still waiting, still unsent");
-    rig.send(Command::Answer { yes: true });
+    rig.send(Command::Answer { yes: true, id: None });
     assert_eq!(rig.sent(), 1);
 }
 
@@ -258,6 +258,49 @@ fn a_yes_meant_for_new_words_never_sends_the_old_ones() {
     assert_eq!(rig.sent(), 0);
     rig.say("Send it");
     assert_eq!(rig.sent(), 1);
+}
+
+#[test]
+fn an_answer_that_names_a_message_counts_only_for_that_one() {
+    let mail = |to: &str| Command::Touch { verb: "mail.send".into(), args: json!({ "to": to, "subject": "Hi", "body": "Hello" }) };
+    let shown = |events: &[Event]| events.iter().rev().find_map(|e| if let Event::Hold { id, .. } = e { Some(*id) } else { None });
+    let mut rig = Rig::alone();
+    let first = shown(&rig.send(mail("Maya"))).unwrap();
+    assert_eq!(shown(&rig.send(mail("Sam"))), Some(first), "Sam's waits behind Maya's");
+
+    let yes = Command::Answer { yes: true, id: Some(first) };
+    let second = shown(&rig.send(yes.clone())).unwrap();
+    assert_ne!(first, second);
+    assert!(rig.send(yes).is_empty(), "a second press of the same button is not a yes to the next message");
+    assert!(rig.send(Command::Answer { yes: false, id: Some(first) }).is_empty());
+    assert_eq!((rig.session.state(), rig.sent()), (State::Hold, 1));
+    rig.send(Command::Answer { yes: true, id: Some(second) });
+    assert_eq!((rig.session.state(), rig.sent()), (State::Done, 2));
+}
+
+#[test]
+fn a_no_to_lunas_own_question_keeps_the_message() {
+    let mut rig = Rig::new();
+    rig.up_to_the_hold();
+    rig.say("Is the one with Maya still on?"); // answered in words
+    let no = rig.say("No");
+    assert!(trouble(&no).unwrap().contains("still waiting") && hold(&no).is_some());
+    rig.say("No");
+    assert_eq!((rig.session.state(), rig.sent()), (State::Done, 0), "now it is about the message");
+}
+
+#[test]
+fn every_undone_change_keeps_its_own_correction() {
+    let mut rig = Rig::alone();
+    for (thing, to) in [("dentist", "Brightsmile Dental"), ("dinner", "Sam")] {
+        rig.say(&format!("Move the {thing} to Friday"));
+        rig.send(Command::Touch { verb: "mail.send".into(), args: json!({ "to": to, "subject": thing, "body": "Could we make it Friday?" }) });
+        rig.say("Send it");
+    }
+    let waiting = |events: &[Event]| events.iter().rev().find_map(|e| if let Event::Hold { hold, more, .. } = e { Some((hold.fields[0].1.clone(), *more)) } else { None });
+    assert_eq!(waiting(&rig.send(Command::Back)), Some(("Sam".into(), 0)));
+    assert_eq!(waiting(&rig.send(Command::Back)), Some(("Sam".into(), 1)), "the dentist's waits behind it");
+    assert_eq!(waiting(&rig.send(Command::Forward)), Some(("Sam".into(), 0)), "the dentist's is true again");
 }
 
 #[test]
@@ -343,6 +386,9 @@ fn luna_counts_how_often_it_needed_the_model() {
 fn the_wire_format_is_plain_json_lines() {
     let command: Command = serde_json::from_str(r#"{"c":"hear","text":"hello","done":true}"#).unwrap();
     assert_eq!(command, Command::Hear { text: "hello".into(), done: true, pointing: None });
+    let command: Command = serde_json::from_str(r#"{"c":"answer","yes":true,"id":3}"#).unwrap();
+    assert_eq!(command, Command::Answer { yes: true, id: Some(3) });
+    assert_eq!(serde_json::from_str::<Command>(r#"{"c":"answer","yes":true}"#).unwrap(), Command::Answer { yes: true, id: None });
     let patch = Patch::Put { id: "a".into(), kind: "row".into(), props: json!({ "title": "Hi" }).as_object().unwrap().clone(), parent: Some("day".into()), at: Some(0) };
     assert_eq!(serde_json::to_value(Event::Patch { patch }).unwrap(), json!({ "e": "patch", "patch": { "op": "put", "id": "a", "kind": "row", "props": { "title": "Hi" }, "in": "day", "at": 0 } }));
     assert_eq!(serde_json::to_value(Event::State { state: State::Hold }).unwrap(), json!({ "e": "state", "state": "hold" }));

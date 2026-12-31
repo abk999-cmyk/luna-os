@@ -148,7 +148,7 @@ fn bench() {
         let t = Instant::now();
         session.handle(hear("Move the dentist to Friday and tell them", true));
         session.settle(&rx);
-        session.handle(Input::Command(Command::Answer { yes: true }));
+        session.handle(Input::Command(Command::Answer { yes: true, id: None }));
         session.settle(&rx);
         turn.push(t.elapsed());
     }

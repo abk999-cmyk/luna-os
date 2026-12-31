@@ -2,6 +2,7 @@
 //! nothing leaves this machine. It is still treated as irreversible, because the real one will be.
 
 use crate::capability::{Capability, Kind, Outcome, Preview, Verb, input, nothing};
+use crate::decide::same_name;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -29,11 +30,12 @@ pub struct Mail {
     outbox: Vec<Send>,
 }
 
-/// The made-up address book: a name becomes "Name <address>". Anything else is kept as given.
+/// The made-up address book: a name or an address in it becomes "Name <address>". Anything
+/// else is kept as given.
 fn address(to: &str) -> String {
     const CONTACTS: [(&str, &str); 3] = [("Brightsmile Dental", "front-desk@brightsmile.example"), ("Maya Chen", "maya@studio.example"), ("Hollis Lettings", "office@hollis.example")];
     let wanted = to.to_lowercase();
-    match CONTACTS.iter().find(|(name, _)| !to.contains('@') && name.to_lowercase().split_whitespace().any(|word| wanted.contains(word))) {
+    match CONTACTS.iter().find(|(name, addr)| if to.contains('@') { wanted.contains(addr) } else { same_name(to, name) }) {
         Some((name, addr)) => format!("{name} <{addr}>"),
         None => to.to_string(),
     }
@@ -78,8 +80,9 @@ impl Capability for Mail {
                 let mut a: Send = input(args)?;
                 a.to = address(&a.to);
                 let summary = format!("Sent to {}", a.to.split('<').next().unwrap_or(&a.to).trim());
+                let sent = json!({ "sent": true, "to": a.to });
                 self.outbox.push(a);
-                Ok(Outcome::new(summary, json!({ "sent": true })))
+                Ok(Outcome::new(summary, sent))
             }
             "sent" => {
                 let _: Nothing = input(args)?;
