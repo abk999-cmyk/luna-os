@@ -1,7 +1,7 @@
 //! Claude as Luna's model: one streamed request per round, verbs run as soon as each call
 //! is complete, and every request counted against the spending limit.
 //!
-//! The key is read from the environment or from the git-ignored `.env` beside the repo.
+//! The key is read from the environment or from `.env` in Luna's own folder, outside the repo.
 //! It is never logged, never sent to the face, and never written to the journal.
 
 use crate::model::{Model, ModelEvent, Request, ToolResult};
@@ -80,16 +80,19 @@ pub struct Claude {
     limit: f64,
 }
 
-/// Luna's private folder (spend total, anything that must not be committed).
+/// Luna's own folder: the key, the spend total, and anything else that belongs to this Mac
+/// and not to the repository. It is not under Desktop or Documents, because reading there
+/// makes macOS stop and ask the person for permission.
 pub fn home() -> PathBuf {
-    std::env::var_os("LUNA_HOME").map_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.luna")), PathBuf::from)
+    let user = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/Luna");
+    std::env::var_os("LUNA_HOME").map_or_else(user, PathBuf::from)
 }
 
 fn key() -> Result<String, String> {
     if let Ok(key) = std::env::var("ANTHROPIC_API_KEY") {
         return Ok(key);
     }
-    let file = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../.env")).map_err(|_| "There is no model key yet.".to_string())?;
+    let file = std::fs::read_to_string(home().join(".env")).map_err(|_| "There is no model key yet.".to_string())?;
     file.lines().find_map(|line| line.strip_prefix("ANTHROPIC_API_KEY=")).map(|k| k.trim().to_string()).ok_or_else(|| "The .env file has no ANTHROPIC_API_KEY line.".to_string())
 }
 

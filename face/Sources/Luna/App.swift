@@ -71,12 +71,13 @@ final class Layer: NSPanel {
         layer.onUndo = { [luna] back in back ? luna.back() : luna.forward() }
 
         let environment = ProcessInfo.processInfo.environment
-        let live = environment["LUNA_REHEARSE"] == nil || environment["LUNA_VOICES"] != nil
+        let live = (environment["LUNA_REHEARSE"] == nil && environment["LUNA_CHECK"] == nil) || environment["LUNA_VOICES"] != nil
         core = Core(live: live, onEvent: { [luna] in luna.take($0) }, onGone: { [luna] in luna.coreIsGone() })
         luna.send = { [weak self] in self?.core.send($0) }
         luna.onChange = { [weak self] in self?.follow() }
         ear.onWords = { [weak self] words, done in self?.heard(words, done) }
         ear.onTrouble = { [luna] in luna.complain($0) }
+        luna.stopListening = { [ear] in ear.cancel() }
         key.onDown = { [weak self] in self?.pressed() }
         key.onUp = { [weak self] in self?.released() }
         key.onTap = { [weak self] in self?.tapped() }
@@ -87,10 +88,46 @@ final class Layer: NSPanel {
         if let folder = environment["LUNA_REHEARSE"] {
             return Rehearsal(luna: luna, layer: layer, light: light, ear: ear, folder: folder, voices: environment["LUNA_VOICES"]).begin()
         }
+        Log.note("opened")
+        if let folder = environment["LUNA_CHECK"] { FirstMinute(luna: luna, key: key, ear: ear, folder: folder).begin() }
         key.start()
+        Task { await ear.prepare() }
+        Task { await firstMinute() }
+    }
+
+    /// Nothing is assumed: each step says what is needed and stays until it is done.
+    private func firstMinute() async {
+        if ear.permission == .notDetermined, ear.recording == nil {
+            luna.instruct("macOS is asking whether Luna may use the microphone. Choose Allow, and we can talk.")
+            await ear.ask()
+        }
+        Log.note("microphone", ear.permission == .authorized ? "allowed" : "not allowed")
+        guard ear.permission == .authorized || ear.recording != nil else { return needMicrophone() }
+        if learned { return }
+        luna.instruct("Hold right Command, ask “What’s on my plate today?”, and let go.")
+        key.onWrongKey = { [weak self] in
+            guard let self, !learned else { return }
+            Log.note("left command held")
+            luna.instruct("That was the left one. Use the Command key to the right of the space bar.")
+        }
+    }
+
+    private func needMicrophone() {
+        luna.instruct("I can’t hear you until Luna is allowed to use the microphone. I’ve opened the setting: switch Luna on there.")
+        if let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") { NSWorkspace.shared.open(settings) }
         Task {
-            await ear.prepare()
-            if await ear.ask() { luna.greet() } else { luna.complain("Without the microphone I can still read: tap right Command and type.") }
+            while ear.permission != .authorized { try? await Task.sleep(for: .seconds(1)) }
+            Log.note("microphone", "allowed in settings")
+            await firstMinute()
+        }
+    }
+
+    /// Whether Luna has understood this person at least once. Until then it explains itself.
+    private var learned: Bool {
+        get { UserDefaults.standard.bool(forKey: "learned") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "learned")
+            if newValue { key.onWrongKey = nil }
         }
     }
 
@@ -99,7 +136,13 @@ final class Layer: NSPanel {
     /* ---- the key ---- */
 
     private func pressed() {
-        wasFolded = luna.folded
+        Log.note("key down")
+        guard !ear.endsByItself || !ear.isListening else { return } // a second press ends what a tap began
+        guard ear.permission == .authorized || ear.recording != nil else {
+            Log.note("cannot listen", "microphone not allowed")
+            layer.orderFrontRegardless()
+            return ear.permission == .notDetermined ? luna.instruct("macOS is asking whether Luna may use the microphone. Choose Allow, and we can talk.") : needMicrophone()
+        }
         luna.timing.keyDown()
         light.onNextFrame = { [luna] in luna.timing.firstLight($0) }
         layer.orderFrontRegardless()
@@ -109,24 +152,41 @@ final class Layer: NSPanel {
         ear.start()
     }
     private func released() {
+        Log.note("let go after holding")
         luna.timing.keyUp()
         Task { await ear.finish() }
     }
+    /// A tap listens as well: the sentence ends at a pause, or at a second tap. A second tap
+    /// with nothing said puts Luna away.
     private func tapped() {
-        ear.cancel()
-        luna.cancel()
-        if wasFolded { luna.unfold() } else if wasAwake { luna.putAway() } else { luna.type(); layer.makeKeyAndOrderFront(nil) }
+        guard ear.isListening else { return Log.note("tap") }
+        if !ear.endsByItself {
+            Log.note("tap", "listening until a pause")
+            ear.endsByItself = true
+            luna.invite()
+            layer.makeKeyAndOrderFront(nil)
+        } else if luna.words.isEmpty {
+            Log.note("second tap", "put away")
+            luna.cancel()
+            luna.putAway()
+        } else {
+            Log.note("second tap", "sentence finished")
+            luna.timing.keyUp()
+            Task { await ear.finish() }
+        }
     }
     private func steppedOn() {
+        Log.note("shortcut", "stepped back")
         ear.cancel()
         luna.cancel()
-        if !wasAwake || wasFolded { luna.putAway() }
+        if !luna.touchable { luna.putAway() }
     }
-    /// Whether something was on screen before this press began.
-    private var wasAwake = false
-    private var wasFolded = false
 
-    private func heard(_ words: String, _ done: Bool) { luna.hear(words, done: done) }
+    private func heard(_ words: String, _ done: Bool) {
+        if !words.isEmpty { luna.typing = nil }
+        if done && !words.isEmpty { learned = true }
+        luna.hear(words, done: done)
+    }
 
     /* ---- following along ---- */
 
@@ -146,7 +206,6 @@ final class Layer: NSPanel {
         if luna.awake {
             layer.orderFrontRegardless()
         } else {
-            wasAwake = false
             if layer.isKeyWindow { layer.resignKey() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 guard let self, !luna.awake else { return }
@@ -155,12 +214,12 @@ final class Layer: NSPanel {
                 if gaps.count > 60 { luna.timing.write(["frames": Double(gaps.count), "frame_ms_median": gaps[gaps.count / 2], "frame_ms_p99": gaps[gaps.count * 99 / 100], "late_frames": Double(gaps.filter { $0 > 12.5 }.count)]) }
             }
         }
-        if luna.awake, luna.state != .listening { wasAwake = true }
     }
 
     /// The Mac stays usable: clicks and scrolls reach Luna only where Luna has something to touch.
     private func followPointer() {
-        guard luna.awake else { return layer.ignoresMouseEvents = true }
+        if ear.endIfQuiet() { luna.timing.keyUp() }
+        guard luna.touchable else { return layer.ignoresMouseEvents = true }
         let at = NSEvent.mouseLocation
         layer.ignoresMouseEvents = !(layer.frame.contains(at) && at.y - layer.frame.minY < luna.height + 20)
     }
@@ -171,18 +230,18 @@ final class Layer: NSPanel {
         menu = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         menu.button?.image = NSImage(systemSymbolName: "moon", accessibilityDescription: "Luna")
         let items = NSMenu()
-        for (title, action) in [("Type to Luna", #selector(type)), ("Use a copy of my calendar", #selector(useMine)), ("Use the made-up week", #selector(useMadeUp)), ("Quit Luna", #selector(quit))] {
+        for (title, action) in [("Talk or type to Luna", #selector(talk)), ("Use a copy of my calendar", #selector(useMine)), ("Use the made-up week", #selector(useMadeUp)), ("Quit Luna", #selector(quit))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
             items.addItem(item)
         }
         menu.menu = items
     }
-    @objc private func type() { luna.type(); layer.makeKeyAndOrderFront(nil) }
+    @objc private func talk() { pressed(); tapped() }
     @objc private func quit() { NSApp.terminate(nil) }
     @objc private func useMine() {
         Task {
-            guard let events = await RealCalendar.copy() else { return luna.complain("I can’t read your calendar. You can allow it in System Settings, Privacy, Calendars.") }
+            guard let events = await RealCalendar.copy() else { return luna.complain("I can’t read your calendar. To allow it, open System Settings, Privacy & Security, Calendars, and switch Luna on.") }
             core.send(["c": "calendar", "today": RealCalendar.today, "events": events])
             luna.complain("I have a copy of your next two weeks. Your calendar itself will not change.")
         }

@@ -31,10 +31,11 @@ Needs a Mac with Apple silicon, macOS 26, Xcode and Rust.
 open face/build/Luna.app         # hold right Command and talk; the moon in the menu bar quits
 ```
 
-Without a model key in `.env` (`ANTHROPIC_API_KEY=...`), Luna still answers everything that needs no model.
+Luna keeps its key, spend total and log in `~/Library/Application Support/Luna`, outside the repository. Without a model key there (`.env`, one line: `ANTHROPIC_API_KEY=...`), Luna still answers everything that needs no model.
 
 ```bash
 cd core && cargo test            # the promises, checked end to end
+./face/check.sh                  # lives a newcomer's first minute through the real app
 ./face/rehearse.sh               # plays the demo on screen with a recording and saves pictures
 ./face/measure.sh                # times the demo with a synthesised voice and the live model
 ```

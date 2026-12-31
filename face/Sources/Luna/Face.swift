@@ -66,7 +66,7 @@ struct Face: View {
     /// One place for words: yours as you say them, then Luna's reply, then anything gone wrong.
     @ViewBuilder private var spoken: some View {
         if luna.typing != nil {
-            TextField("", text: Binding(get: { luna.typing ?? "" }, set: { luna.typing = $0 }), prompt: Text("Type to Luna").foregroundStyle(Color.faint))
+            TextField("", text: Binding(get: { luna.typing ?? "" }, set: { luna.typing = $0 }), prompt: Text("I’m listening. Talk, or type.").foregroundStyle(Color.faint))
                 .textFieldStyle(.plain).font(.voice22).multilineTextAlignment(.center).tint(.white)
                 .focused($typing).onAppear { typing = true }
                 .onSubmit { luna.submit() }

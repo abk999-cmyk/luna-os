@@ -5,6 +5,7 @@
 // With LUNA_VOICES=<folder of recordings> it measures instead: each recording is spoken to
 // Luna through the real recogniser and the live model, and only times are written down.
 
+import AVFoundation
 import AppKit
 import SwiftUI
 
@@ -34,7 +35,12 @@ import SwiftUI
             light.onNextFrame = { [luna] in luna.timing.firstLight($0) }
             layer.orderFrontRegardless()
             luna.listen()
-            await ear.hear(recording: file) { luna.timing.keyUp() }
+            ear.recording = file
+            ear.start()
+            let length = (try? AVAudioFile(forReading: file)).map { Double($0.length) / $0.processingFormat.sampleRate } ?? 0
+            try? await Task.sleep(for: .seconds(length + 0.15))
+            luna.timing.keyUp()
+            await ear.finish()
             let deadline = ContinuousClock.now + .seconds(8)
             while luna.state == .listening || luna.state == .working, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
             try? await Task.sleep(for: .milliseconds(700))

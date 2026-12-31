@@ -66,7 +66,8 @@ A layer of light over the Mac, built natively in `face/`. It has been through tw
 
 **The one moment everything serves.** You are mid-work in another app. You hold the key and say something messy, with a change of mind in it. The answer forms before you let go, and your Mac has not disappeared. You follow up ("move it to Friday and tell them"); the change lands, shown honestly as not yet agreed; the message waits on the line of light for your yes. "Send it." Two fingers back and it is undone, and Luna offers to put it right with whoever was told.
 
-- **Key.** Hold right Command, talk, let go. Letting go ends the sentence; Luna never waits for silence. A tap types instead, or puts Luna away. If another key joins it, it was a shortcut and Luna steps back.
+- **Key.** Hold right Command and talk, or tap it and talk: both work. Letting go ends the sentence at once; after a tap it ends at a pause, or at a second tap. After a tap you can also just type. A second tap with nothing said puts Luna away. If another key joins it, it was a shortcut and Luna steps back.
+- **The first minute explains itself.** Each step (the microphone, the first question, the wrong Command key) is said plainly and stays until it is done. Anything that goes wrong stays long enough to read. Words count only if there was a voice, because a recogniser will invent a word from silence.
 - **As much screen as the answer needs.** The dusk rises only as far as the content: a line at the foot of the screen, or about half for a day. Clicks and scrolls above it still reach your Mac.
 - **The day is an opinion, then one column.** A headline that says what matters, then today in the order it runs: what cannot wait first, replies owed in the first real gap. A move is shown in the event's own row, so nothing jumps.
 - **Nothing is shown as true before it is.** A move that involves someone else keeps the old slot and says "not asked yet", then "has been asked" once the message goes.
@@ -90,7 +91,7 @@ Two programs that talk in plain lines of text, so each can be the best tool for 
 Ideas that carry the weight:
 
 1. **Reflexes before reasoning** (`reflex.rs`). Everyday requests (a day, when, move, tick, undo) are understood on the machine. A reflex acts only if it can account for every word; one it does not know and the model gets the sentence instead. In "move it to Friday and tell them" the move is a reflex and only "tell them" needs the model.
-2. **One place for "which is it?"** (`decide.rs`). Is this a yes? Which thing is meant? Is the model needed? Each is a question with allowed answers and a probability for each. A rulebook answers today; a hosted decision model could replace it behind the same door. Luna counts how often the rulebook was unsure (`.luna/decisions.json`, counts only).
+2. **One place for "which is it?"** (`decide.rs`). Is this a yes? Which thing is meant? Is the model needed? Each is a question with allowed answers and a probability for each. A rulebook answers today; a hosted decision model could replace it behind the same door. Luna counts how often the rulebook was unsure (`decisions.json` in Luna's own folder, counts only).
 3. **Guesses only look.** While you speak Luna opens the day, sketches the move and may ask the model early. Nothing changes until you finish, and every guess is checked against the whole sentence.
 4. **Every change is a patch, and screens follow data.** After any change the core describes the open view again and sends only the difference, so a tap, an undo and a model call update the screen the same way.
 5. **Three kinds of verb.** *Read* verbs only look. *Change* verbs say how to change things back. *Irreversible* verbs are always held.

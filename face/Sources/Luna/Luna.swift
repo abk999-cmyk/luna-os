@@ -30,7 +30,7 @@ struct Row: Identifiable, Equatable {
     private(set) var lede: Row?
     private(set) var rows: [Row] = []
     /// What is being typed, or nil when not typing.
-    var typing: String?
+    var typing: String? { didSet { if let typing, !typing.isEmpty, oldValue?.isEmpty == true { stopListening() } } }
     var pointing: String?
     /// Awake means Luna has something on screen.
     private(set) var awake = false
@@ -41,9 +41,15 @@ struct Row: Identifiable, Equatable {
 
     @ObservationIgnored var send: ([String: Any]) -> Void = { _ in }
     @ObservationIgnored var onChange: () -> Void = {}
+    /// The person started typing, or put Luna away: stop listening.
+    @ObservationIgnored var stopListening: () -> Void = {}
     @ObservationIgnored let timing = Timing()
     @ObservationIgnored private var sleeper: Task<Void, Never>?
+    /// What is on screen is something to act on, so it stays until that is done.
+    @ObservationIgnored private var stays = false
 
+    /// Whether there is anything to press or point at. If not, every click goes to the Mac.
+    var touchable: Bool { awake && (day != nil || hold != nil || typing != nil) }
     var showsDay: Bool { day != nil && hold == nil && draft == nil }
     /// A move of something already on screen is shown in its own row, not said twice.
     var glanceInRow: Bool { showsDay && glance?.to != nil && rows.contains { $0.id == marked } }
@@ -98,7 +104,7 @@ struct Row: Identifiable, Equatable {
     func listen() {
         (words, settled, glance, say, trouble) = ("", false, nil, nil, nil)
         typing = nil
-        folded = false
+        (folded, stays) = (false, false)
         send(["c": "listen"])
         state = .listening // shown at once; the core will agree
         stir()
@@ -106,21 +112,22 @@ struct Row: Identifiable, Equatable {
     func hear(_ text: String, done: Bool) {
         if done && text.isEmpty {
             send(["c": "cancel"])
-            return complain("I didn’t catch that. Hold the key and say it again, or tap it to type.")
+            return complain("I didn’t hear anything. Hold right Command, or tap it, and talk.")
         }
         var command: [String: Any] = ["c": "hear", "text": text, "done": done]
         if let pointing { command["pointing"] = pointing }
         send(command)
     }
-    func complain(_ text: String) { trouble = text; state = hold == nil ? .idle : .hold; stir() }
-    func greet() { say = "Hold right Command and ask about your day."; stir() }
+    func complain(_ text: String) { typing = nil; trouble = text; state = hold == nil ? .idle : .hold; stir() }
+    /// Says something the person has to act on. It stays until they do.
+    func instruct(_ text: String) { clearLines(); say = text; stays = true; stir() }
     func answer(_ yes: Bool) { send(["c": "answer", "yes": yes]) }
     func tick(_ row: Row) { send(["c": "touch", "verb": "tasks.set_done", "args": ["id": row.id, "done": !row.flag("done")]]) }
     func back() { clearLines(); send(["c": "back"]) }
     func forward() { clearLines(); send(["c": "forward"]) }
     func cancel() { send(["c": "cancel"]) }
-    func type() { (words, glance, say, trouble, typing) = ("", nil, nil, nil, ""); folded = false; stir() }
-    func unfold() { folded = false; stir() }
+    /// After a tap: speak or type, whichever comes first.
+    func invite() { typing = ""; stir() }
     func submit() {
         let text = (typing ?? "").trimmingCharacters(in: .whitespaces)
         typing = nil
@@ -130,7 +137,9 @@ struct Row: Identifiable, Equatable {
 
     /// Everything steps back. A message waiting for a yes is kept, folded into an amber line.
     func putAway() {
+        stopListening()
         typing = nil
+        stays = false
         clearLines()
         send(["c": "dismiss"])
         folded = hold != nil
@@ -145,8 +154,8 @@ struct Row: Identifiable, Equatable {
         awake = !folded && (awake || state != .idle || say != nil || trouble != nil || typing != nil || glance != nil || hold != nil)
         sleeper?.cancel()
         let resting = state == .idle || state == .done
-        if resting && day == nil && typing == nil {
-            let seconds = trouble != nil || say != nil ? 6.0 : 4.0
+        if resting && day == nil && typing == nil && !stays {
+            let seconds = trouble != nil || say != nil ? 12.0 : 5.0
             sleeper = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(seconds))
                 guard !Task.isCancelled, let self else { return }
@@ -158,7 +167,7 @@ struct Row: Identifiable, Equatable {
         onChange()
     }
 
-    func coreIsGone() { complain("Luna’s core has stopped. Quit Luna from the menu bar and open it again.") }
+    func coreIsGone() { complain("Luna’s core has stopped. Quit Luna from the moon in the menu bar and open it again."); stays = true; stir() }
 }
 
 /// Times for one press of the key, kept as numbers only: what was said is never written down.
