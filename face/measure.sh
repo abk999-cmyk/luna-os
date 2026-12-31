@@ -10,6 +10,6 @@ say -o $out/3.aiff "Move it to Thursday, um, no, Friday, and tell them." &
 say -o $out/4.aiff "Make it a bit warmer." &
 say -o $out/5.aiff "Send it." &
 wait
-LUNA_REHEARSE=$out LUNA_VOICES=$out LUNA_TIMINGS=$out/timings.jsonl build/Luna.app/Contents/MacOS/Luna
+LUNA_REHEARSE=$out LUNA_VOICES=$out LUNA_TIMINGS=$out/timings.jsonl "${OUT:-build}/Luna.app/Contents/MacOS/Luna"
 cat $out/timings.jsonl
 echo $out

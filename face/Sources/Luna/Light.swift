@@ -65,7 +65,7 @@ import MetalKit
         case .away: ([0.74, 0.82, 1, 0], 0, 0)
         case .waiting: ([1, 0.70, 0.36, 0.55], 0, 0)
         case .resting: ([0.74, 0.82, 1, 0.75], 0.08, 0)
-        case .listening: ([0.86, 0.91, 1, 1], 1, 0)
+        case .listening: ([0.86, 0.91, 1, 1], calm ? 0.35 : 1, 0)
         case .working: ([0.70, 0.79, 1, 1], 0.14, calm ? 0 : 1)
         case .needsYou: ([1, 0.70, 0.36, 1], 0.05, 0)
         case .done: ([0.80, 0.90, 1, 0.9], 0.08, 0)
@@ -132,8 +132,8 @@ import MetalKit
 
         // dusk: near-black at the bottom, gone at the top of its reach
         float top = max(u.reach * u.size.y, 1.0);
-        float h = clamp(p.y / top, 0.0, 1.0);
-        float dusk = u.reach > 0.001 ? 0.93 * (1 - smoothstep(0.52, 1.0, h)) * smoothstep(0.0, 0.12, u.reach) : 0.0;
+        float solid = top * 0.6; // behind the words; above them it is gone within a hand's width
+        float dusk = u.reach > 0.001 ? 0.93 * (1 - smoothstep(solid, min(top, solid + 260.0), p.y)) * smoothstep(0.0, 0.12, u.reach) : 0.0;
 
         // the line: still at rest, alive with the voice
         float env = exp(-mid * mid * 22);

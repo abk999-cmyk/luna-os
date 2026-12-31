@@ -17,14 +17,25 @@ import SwiftUI
 final class Layer: NSPanel {
     var onPull: (Bool) -> Void = { _ in }
     var onUndo: (Bool) -> Void = { _ in }
+    /// Whether something on the Stage is longer than its place.
+    var isLong: () -> Bool = { false }
     private var pulled: CGFloat = 0
+    /// Whether this gesture is for reading, once it has moved enough to tell.
+    private var reads: Bool?
     override var canBecomeKey: Bool { true }
 
-    /// Two fingers back undoes; forward brings it back. One step for each gesture.
-    override func scrollWheel(with event: NSEvent) {
+    /// Two fingers back undoes; forward brings it back. One step for each gesture. Only when
+    /// something is too long for its place do up and down scroll it, and then sideways still
+    /// undoes. A gesture is one or the other from its first movement to its last.
+    override func sendEvent(_ event: NSEvent) {
+        guard event.type == .scrollWheel else { return super.sendEvent(event) }
+        let (x, y) = (event.scrollingDeltaX, event.scrollingDeltaY)
         if event.phase == .began { pulled = 0 }
+        if event.phase == .began || event.phase.isEmpty && event.momentumPhase.isEmpty { reads = nil }
+        if reads == nil, x != 0 || y != 0 { reads = isLong() && abs(y) >= abs(x) }
+        if reads ?? isLong() { return super.sendEvent(event) }
         guard event.momentumPhase.isEmpty, pulled.isFinite else { return }
-        pulled += abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
+        pulled += abs(x) > abs(y) ? x : y
         if abs(pulled) > 60 {
             onPull(pulled > 0)
             pulled = .infinity // spent until the next gesture
@@ -67,6 +78,7 @@ final class Layer: NSPanel {
             root.addSubview(view)
         }
         layer.contentView = root
+        layer.isLong = { [luna] in luna.long != nil }
         layer.onPull = { [luna] back in back ? luna.back() : luna.forward() }
         layer.onUndo = { [luna] back in back ? luna.back() : luna.forward() }
 
@@ -92,7 +104,12 @@ final class Layer: NSPanel {
             return Rehearsal(luna: luna, layer: layer, light: light, ear: ear, folder: folder, voices: environment["LUNA_VOICES"]).begin()
         }
         Log.note("opened")
-        if let folder = environment["LUNA_CHECK"] { FirstMinute(luna: luna, key: key, ear: ear, folder: folder).begin() }
+        if let folder = environment["LUNA_CHECK"] {
+            FirstMinute(luna: luna, key: key, ear: ear, folder: folder).begin()
+        } else {
+            let chime = Chime()
+            luna.onTone = { chime.play($0) }
+        }
         key.start()
         Task { await ear.prepare() }
         Task { await firstMinute() }

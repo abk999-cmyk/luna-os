@@ -8,6 +8,7 @@ extension Color {
     static let ink = Color(red: 0.95, green: 0.965, blue: 1)
     static let quiet = Color(red: 0.91, green: 0.94, blue: 1).opacity(0.72)
     static let faint = Color(red: 0.91, green: 0.94, blue: 1).opacity(0.56)
+    static let moon = Color(red: 0.72, green: 0.82, blue: 1)
     static let amber = Color(red: 1, green: 0.74, blue: 0.42)
 }
 extension Font {
@@ -18,14 +19,20 @@ extension Font {
     static let small = Font.system(size: 13, weight: .medium)
 }
 extension Animation {
-    static let settle = Animation.spring(response: 0.42, dampingFraction: 0.86)
+    /// How anything on the Stage moves. With Reduce Motion it gets there without the spring.
+    static var settle: Animation { calm ?? .spring(response: 0.42, dampingFraction: 0.86) }
+    /// How a pressed thing answers: with a little bounce.
+    static var bounce: Animation { calm ?? .spring(response: 0.28, dampingFraction: 0.55) }
+    private static var calm: Animation? { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .easeOut(duration: 0.18) : nil }
 }
 
-/// Arrives lit and a little out of focus, then settles.
+/// Arrives lit and a little out of focus, then settles. With Reduce Motion it only fades in.
 struct Arrive: ViewModifier {
     let on: Bool
+    @Environment(\.accessibilityReduceMotion) private var calm
     func body(content: Content) -> some View {
-        content.opacity(on ? 1 : 0).blur(radius: on ? 0 : 7).brightness(on ? 0 : 0.5).offset(y: on ? 0 : 10)
+        let away = !on && !calm
+        content.opacity(on ? 1 : 0).blur(radius: away ? 7 : 0).brightness(away ? 0.5 : 0).offset(y: away ? 10 : 0)
     }
 }
 extension AnyTransition {
@@ -37,30 +44,41 @@ struct Face: View {
     @FocusState private var typing: Bool
     private static let foot: CGFloat = 46
 
+    /// How much of the screen words may take. The dusk is solid just past this (see Light).
+    private static let most: CGFloat = 0.57
+
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            VStack(alignment: .leading, spacing: 22) {
-                if luna.showsDay { DayView(luna: luna).transition(.arrive) }
-                if let glance = luna.glance, !luna.glanceInRow { GlanceLine(glance: glance, soft: luna.soft).transition(.arrive) }
-                if let hold = luna.hold { Held(hold: hold, luna: luna).transition(.arrive) } else if let draft = luna.draft { Draft(text: draft).transition(.arrive) }
+        GeometryReader { screen in
+            UpTo(height: screen.size.height * Self.most - Self.foot) {
+                VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 22) {
+                        if luna.showsDay { DayView(luna: luna).transition(.arrive) }
+                        if let glance = luna.glance, !luna.glanceInRow { GlanceLine(glance: glance, soft: luna.soft).transition(.arrive) }
+                        if luna.showsSheet { Sheet(luna: luna).transition(.arrive) }
+                    }
+                    .frame(maxWidth: 680, alignment: .leading)
+                    spoken.frame(minHeight: 30).padding(.top, 26)
+                }
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: 680, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self, of: \.size.height) { luna.height = $0 + 56 + Self.foot }
-            spoken.frame(height: 30).padding(.top, 26)
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { luna.height = $0 + Self.foot }
+            .padding(.horizontal, 40)
+            .padding(.bottom, Self.foot)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
-        .padding(.horizontal, 40)
-        .padding(.bottom, Self.foot)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottomLeading) { Moments(moments: luna.moments) }
         .foregroundStyle(Color.ink)
         .opacity(luna.awake ? 1 : 0)
         .animation(.settle, value: luna.glance)
         .animation(.settle, value: luna.rows)
         .animation(.settle, value: luna.hold)
+        .animation(.settle, value: luna.draft)
+        .animation(.settle, value: luna.page)
         .animation(.settle, value: luna.showsDay)
+        .animation(.settle, value: luna.say ?? luna.trouble)
         .animation(.easeOut(duration: 0.3), value: luna.awake)
         .environment(\.colorScheme, .dark)
+        .allowsWindowActivationEvents(true) // Luna is never the front app: the first click must count
     }
 
     /// One place for words: yours as you say them, then Luna's reply, then anything gone wrong.
@@ -71,10 +89,10 @@ struct Face: View {
                 .focused($typing).onAppear { typing = true }
                 .onSubmit { luna.submit() }
                 .onExitCommand { luna.putAway() }
-        } else if let trouble = luna.trouble {
-            Text(trouble).font(.row).transition(.arrive)
-        } else if let say = luna.say {
-            Text(say).font(.row).transition(.arrive)
+                .accessibilityLabel("Type to Luna")
+        } else if let reply = luna.trouble ?? luna.say {
+            Text(reply).font(.row).lineSpacing(3).lineLimit(3).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 680).id(reply).transition(.arrive)
         } else if !luna.words.isEmpty {
             Text(struck(luna.words)).font(.voice22).lineLimit(1).truncationMode(.head)
                 .foregroundStyle(luna.settled ? Color.faint : Color.ink)
@@ -101,30 +119,86 @@ struct Face: View {
     }
 }
 
+/// The top of the Stage: a quiet line, then what matters in the serif.
+struct Headline: View {
+    let small: String
+    let text: Text
+    /// Keep room for two lines, so that what is below does not move while this is written.
+    var roomy = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !small.isEmpty { Text(small).font(.small).foregroundStyle(Color.quiet) }
+            text.font(.headline34).lineSpacing(1).lineLimit(2, reservesSpace: roomy).fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity).accessibilityAddTraits(.isHeader)
+        }
+    }
+}
+
 struct DayView: View {
     let luna: Luna
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(luna.day?.text("title") ?? "").font(.small).foregroundStyle(Color.quiet)
-                // the headline's room is kept from the start, so nothing below it ever jumps
-                (Text(luna.lede?.text("lead") ?? " ") + Text(" ") + Text(luna.lede?.text("rest") ?? "").foregroundStyle(Color.quiet))
-                    .font(.headline34).lineSpacing(1).lineLimit(2, reservesSpace: true).fixedSize(horizontal: false, vertical: true)
-                    .contentTransition(.opacity)
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(luna.rows) { row in
-                    RowView(row: row, luna: luna).transition(.arrive)
+            let rest = Text(luna.lede?.text("rest") ?? "").foregroundStyle(Color.quiet)
+            Headline(small: luna.day?.text("title") ?? "", text: Text("\(luna.lede?.text("lead") ?? "") \(rest)"), roomy: true)
+            Reading(name: "day", luna: luna) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(luna.rows) { row in
+                        RowView(row: row, luna: luna).transition(.arrive)
+                    }
                 }
             }
         }
     }
 }
 
+/// Anything you can point at or press. It catches the light under the pointer, and when
+/// Luna thinks it is what you mean.
+struct Touchable<Content: View>: View {
+    let row: Row
+    let luna: Luna
+    @ViewBuilder let content: (Bool) -> Content
+    @State private var hover = false
+
+    private var press: (() -> Void)? {
+        if row.kind == "task" { return { luna.tick(row) } }
+        let tap = row.text("tap")
+        return tap.isEmpty ? nil : { luna.touch(tap) }
+    }
+    /// Plain words are only read; a row can always be pointed at ("move this").
+    private var answers: Bool { press != nil || !["prose", "note"].contains(row.kind) }
+
+    var body: some View {
+        Group {
+            if let press {
+                Button(action: press) { content(hover).contentShape(Rectangle()) }.buttonStyle(Touch())
+            } else {
+                content(hover).contentShape(Rectangle()).accessibilityElement(children: .combine)
+            }
+        }
+        .background(alignment: .leading) {
+            RadialGradient(colors: [.white.opacity(luna.marked == row.id ? 0.17 : !hover ? 0 : press == nil ? 0.08 : 0.13), .clear], center: .leading, startRadius: 0, endRadius: 420)
+                .padding(.horizontal, -18).clipShape(RoundedRectangle(cornerRadius: 9))
+        }
+        .onHover { inside in
+            guard answers else { return }
+            hover = inside
+            if inside { luna.pointing = row.id } else if luna.pointing == row.id { luna.pointing = nil }
+        }
+        .animation(.settle, value: hover)
+    }
+}
+
+/// Gives a little under the finger.
+struct Touch: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1).animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// One line: a row of the day, or an item of a page.
 struct RowView: View {
     let row: Row
     let luna: Luna
-    @State private var hover = false
 
     private var done: Bool { row.flag("done") }
     private var waiting: Bool { ["leaving", "asking"].contains(row.text("state")) }
@@ -132,61 +206,54 @@ struct RowView: View {
     private var moving: Glance? { luna.glanceInRow && luna.marked == row.id ? luna.glance : nil }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
-            lead.frame(width: 46, alignment: .leading)
-            Text(row.text("title")).font(.row).strikethrough(done, color: .faint)
-                .foregroundStyle(done ? Color.faint : row.text("state") == "leaving" ? Color.quiet : Color.ink)
-            Spacer(minLength: 12)
-            if let to = moving?.to {
-                // where it is going, shown in place while you are still saying it
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: "arrow.right").font(.system(size: 13, weight: .light)).foregroundStyle(Color.faint)
-                    Text(to).font(.row).contentTransition(.numericText()).foregroundStyle(luna.soft ? Color.quiet : Color.ink)
-                    if !luna.soft, let note = moving?.note { Text(note).font(.small).foregroundStyle(Color.quiet) }
+        Touchable(row: row, luna: luna) { hover in
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                lead(hover).frame(width: 46, alignment: .leading)
+                Text(row.text("title")).font(.row).strikethrough(done, color: .faint).lineLimit(1)
+                    .foregroundStyle(done ? Color.faint : row.text("state") == "leaving" ? Color.quiet : Color.ink)
+                Spacer(minLength: 12)
+                if let to = moving?.to {
+                    // where it is going, shown in place while you are still saying it
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: "arrow.right").font(.system(size: 13, weight: .light)).foregroundStyle(Color.faint)
+                        Text(to).font(.row).contentTransition(.numericText()).foregroundStyle(luna.soft ? Color.quiet : Color.ink)
+                        if !luna.soft, let note = moving?.note { Text(note).font(.small).foregroundStyle(Color.quiet) }
+                    }
+                    .lineLimit(1).transition(.arrive)
+                } else {
+                    Text(row.text("meta")).font(.small).foregroundStyle(urgent ? Color.ink : waiting ? Color.quiet : Color.faint).lineLimit(1)
                 }
-                .transition(.arrive)
-            } else {
-                Text(row.text("meta")).font(.small).foregroundStyle(urgent ? Color.amber : waiting ? Color.quiet : Color.faint).lineLimit(1)
             }
+            .padding(.vertical, 6.5)
         }
-        .padding(.vertical, 6.5)
-        .background(alignment: .leading) {
-            // what Luna thinks you mean, or what you are pointing at, catches the light
-            RadialGradient(colors: [.white.opacity(luna.marked == row.id ? 0.17 : hover ? 0.08 : 0), .clear], center: .leading, startRadius: 0, endRadius: 420)
-                .padding(.horizontal, -18).clipShape(RoundedRectangle(cornerRadius: 9))
-        }
-        .contentShape(Rectangle())
-        .onHover { inside in
-            hover = inside
-            if inside { luna.pointing = row.id } else if luna.pointing == row.id { luna.pointing = nil }
-        }
-        .onTapGesture { if row.kind == "task" { luna.tick(row) } }
-        .animation(.settle, value: hover)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(row.kind == "task" ? .isButton : [])
+        .accessibilityValue(row.kind == "task" ? (done ? "Done" : "Not done") : "")
     }
 
-    @ViewBuilder private var lead: some View {
-        if row.kind == "task" {
-            Bead(filled: done, hover: hover).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2.5 }
-        } else {
-            Text(row.kind == "mail" ? "Reply" : row.text("time")).font(.small.monospacedDigit()).foregroundStyle(waiting ? Color.faint : Color.quiet)
+    @ViewBuilder private func lead(_ hover: Bool) -> some View {
+        switch row.kind {
+        case "task": Bead(filled: done, hover: hover).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2.5 }
+        case "mail": quiet("Reply")
+        case "item": quiet(row.text("lead"))
+        default: quiet(row.text("time"))
         }
+    }
+    private func quiet(_ word: String) -> some View {
+        Text(word).font(.small.monospacedDigit()).foregroundStyle(waiting ? Color.faint : Color.quiet).lineLimit(1)
     }
 }
 
 /// The one material you press: a bead of light.
 struct Bead: View {
-    var filled: Bool
-    var hover: Bool
+    let filled: Bool
+    let hover: Bool
     var body: some View {
         Circle()
-            .fill(filled ? AnyShapeStyle(RadialGradient(colors: [.white, Color(red: 0.72, green: 0.82, blue: 1)], center: .init(x: 0.35, y: 0.28), startRadius: 0, endRadius: 12)) : AnyShapeStyle(Color.white.opacity(hover ? 0.18 : 0.001)))
+            .fill(filled ? AnyShapeStyle(RadialGradient(colors: [.white, .moon], center: .init(x: 0.35, y: 0.28), startRadius: 0, endRadius: 12)) : AnyShapeStyle(Color.white.opacity(hover ? 0.18 : 0.001)))
             .strokeBorder(filled ? Color.clear : hover ? .white : Color.quiet, lineWidth: 1.25)
             .shadow(color: .white.opacity(filled ? 0.7 : hover ? 0.5 : 0), radius: filled ? 8 : 5)
             .frame(width: 15, height: 15)
             .scaleEffect(hover ? 1.18 : 1)
-            .animation(.spring(response: 0.3, dampingFraction: 0.5), value: filled)
+            .animation(.bounce, value: filled)
     }
 }
 
@@ -212,56 +279,61 @@ struct GlanceLine: View {
     }
 }
 
-/// A message still being written.
-struct Draft: View {
-    let text: String
-    var body: some View {
-        Text(text).font(.letter).lineSpacing(4).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-/// A message waiting for a yes. It sits on the line of light, not in a dialog.
-struct Held: View {
+/// What a waiting message is, and who it is for.
+struct HoldHead: View {
     let hold: Hold
-    let luna: Luna
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(hold.title).font(.small).foregroundStyle(Color.amber)
-                ForEach(hold.fields, id: \.self) { field in
-                    if field.count == 2 { Text("\(field[0]): \(field[1])").font(.small).foregroundStyle(Color.faint) }
-                }
-            }
-            VStack(alignment: .leading, spacing: 9) {
-                ForEach(Array(hold.body.enumerated()), id: \.offset) { _, paragraph in
-                    Text(paragraph).font(.letter).lineSpacing(4).fixedSize(horizontal: false, vertical: true).contentTransition(.interpolate)
-                }
-            }
-            HStack(spacing: 20) {
-                Button(hold.yes) { luna.answer(true) }.buttonStyle(Drop())
-                Button(hold.no) { luna.answer(false) }.buttonStyle(.plain).font(.row).foregroundStyle(Color.quiet)
-                Spacer()
-                Text(hold.practice ? "Practice only: this will not leave your Mac" : "Say “send it”, or say what to change").font(.small).foregroundStyle(Color.faint)
+        VStack(alignment: .leading, spacing: 3) {
+            Text(hold.title).font(.small).foregroundStyle(Color.amber).accessibilityAddTraits(.isHeader)
+            ForEach(hold.fields, id: \.self) { field in
+                if field.count == 2 { Text("\(field[0]): \(field[1])").font(.small).foregroundStyle(Color.quiet) }
             }
         }
     }
 }
 
-/// A glossy drop of amber light: the only button that sends.
-struct Drop: ButtonStyle {
+/// The yes and the no. They sit on the line of light, not in a dialog.
+struct HoldFoot: View {
+    let hold: Hold
+    let luna: Luna
+    var body: some View {
+        HStack(spacing: 20) {
+            Button(hold.yes) { luna.answer(true) }.buttonStyle(Drop(needsYou: true))
+            Button(hold.no) { luna.answer(false) }.buttonStyle(Word())
+            Spacer()
+            Text(hold.practice ? "Practice only: this will not leave your Mac" : "Say “send it”, or say what to change").font(.small).foregroundStyle(Color.faint)
+        }
+    }
+}
+
+/// A plain word you can press; it brightens under the pointer.
+struct Word: ButtonStyle {
     @State private var hover = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 17, weight: .semibold)).foregroundStyle(Color(red: 0.23, green: 0.12, blue: 0))
-            .padding(.horizontal, 24).padding(.vertical, 9)
+        configuration.label.font(.row).foregroundStyle(hover ? Color.ink : Color.quiet).opacity(configuration.isPressed ? 0.6 : 1)
+            .padding(.vertical, 9).contentShape(Rectangle())
+            .onHover { hover = $0 }.animation(.settle, value: hover)
+    }
+}
+
+/// A glossy drop of light. Amber is the only one that sends; the clear one is for small things.
+struct Drop: ButtonStyle {
+    let needsYou: Bool
+    @State private var hover = false
+    func makeBody(configuration: Configuration) -> some View {
+        let glow = needsYou ? Color.amber : .moon
+        configuration.label
+            .font(needsYou ? .system(size: 17, weight: .semibold) : .small).foregroundStyle(needsYou ? Color(red: 0.23, green: 0.12, blue: 0) : .ink)
+            .padding(.horizontal, needsYou ? 24 : 16).padding(.vertical, needsYou ? 9 : 7)
             .background {
-                Capsule().fill(LinearGradient(colors: [Color(red: 1, green: 0.86, blue: 0.62), .amber, Color(red: 0.96, green: 0.6, blue: 0.24)], startPoint: .top, endPoint: .bottom))
-                    .overlay(alignment: .top) { Capsule().fill(LinearGradient(colors: [.white.opacity(0.85), .white.opacity(0)], startPoint: .top, endPoint: .bottom)).frame(height: 14).padding(.horizontal, 7).padding(.top, 1.5) }
-                    .shadow(color: .amber.opacity(hover ? 0.75 : 0.4), radius: hover ? 22 : 13)
+                Capsule().fill(LinearGradient(colors: needsYou ? [Color(red: 1, green: 0.86, blue: 0.62), .amber, Color(red: 0.96, green: 0.6, blue: 0.24)] : [.moon.opacity(0.3), .moon.opacity(0.14), .moon.opacity(0.3)], startPoint: .top, endPoint: .bottom))
+                    .overlay(alignment: .top) { Capsule().fill(LinearGradient(colors: [.white.opacity(needsYou ? 0.85 : 0.42), .white.opacity(0)], startPoint: .top, endPoint: .bottom)).frame(height: needsYou ? 14 : 11).padding(.horizontal, 7).padding(.top, 1.5) }
+                    .shadow(color: glow.opacity((hover ? 0.75 : 0.4) * (needsYou ? 1 : 0.35)), radius: hover ? 22 : 13)
             }
             .scaleEffect(configuration.isPressed ? 0.95 : hover ? 1.04 : 1)
             .onHover { hover = $0 }
-            .animation(.spring(response: 0.28, dampingFraction: 0.55), value: hover)
-            .animation(.spring(response: 0.2, dampingFraction: 0.6), value: configuration.isPressed)
+            .animation(.bounce, value: hover)
+            .animation(.bounce, value: configuration.isPressed)
     }
 }
 
@@ -277,6 +349,7 @@ struct Moments: View {
                         .fill(moment.on ? Color.white : .clear).strokeBorder(.white.opacity(0.7), lineWidth: 1)
                         .frame(width: 8, height: 8).rotationEffect(.degrees(moment.locked ? 45 : 0)).shadow(color: .white.opacity(moment.on ? 0.7 : 0), radius: 5)
                 }
+                .accessibilityElement(children: .combine).accessibilityValue(moment.on ? "" : "Undone")
                 .transition(.arrive)
             }
         }

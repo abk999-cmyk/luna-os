@@ -87,7 +87,46 @@ import SwiftUI
         await wait(600)
         luna.complain("I could not reach the model. Your day, ticking, moving and undo still work.")
         await wait(700); shoot("9-trouble")
+        luna.putAway()
+        await wait(500)
+        await playPages(wait)
         NSApp.terminate(nil)
+    }
+
+    /// The recording has no pages in it, so these are told to the face as the core would.
+    private func playPages(_ wait: (Int) async -> Void) async {
+        let piece = "Sam, you have been the steady one for eleven years. When a launch went wrong you were the person who put the kettle on first and asked questions second.\n\nWe will miss the notes in the margins, the good pens, and the way you said “show me” when somebody told you a thing could not be done.\n\nGo and build the boat. We expect to be invited."
+        tell(["e": "heard", "text": "Write a short goodbye for Sam", "done": true], ["e": "state", "state": "working"])
+        for end in stride(from: 20, to: piece.count, by: 14) {
+            tell(["e": "draft", "text": String(piece.prefix(end))])
+            await wait(30)
+            if end == 244 { await wait(300); shoot("10-writing") }
+        }
+        put("page", "page", ["title": "Goodbye, Sam", "meta": "Written just now"])
+        put("piece", "prose", ["text": piece, "copy": true], at: 0)
+        tell(["e": "state", "state": "done"])
+        await wait(800); shoot("11-written")
+
+        tell(["e": "heard", "text": "Find the lease", "done": true], ["e": "patch", "patch": ["op": "del", "id": "page"]])
+        put("page", "page", ["title": "Three files mention the lease", "meta": "In Documents"])
+        for (i, file) in [("PDF", "Lease 2026, signed", "Yesterday"), ("DOC", "Questions for the landlord", "Mon 4 Jan"), ("PDF", "Lease 2025", "Last year")].enumerated() {
+            put("file\(i)", "item", ["lead": file.0, "title": file.1, "meta": file.2, "tap": #"{"verb":"files.open","args":{}}"#], at: i)
+        }
+        put("where", "note", ["text": "Looked by what is in them, not only by name."], at: 3)
+        await wait(700); shoot("12-found")
+
+        tell(["e": "patch", "patch": ["op": "del", "id": "page"]])
+        put("page", "page", ["title": "Everything about Sam", "meta": "Longer than its place"])
+        put("piece", "prose", ["text": Array(repeating: piece, count: 3).joined(separator: "\n\n"), "copy": true], at: 0)
+        await wait(700); shoot("13-long")
+    }
+    private func put(_ id: String, _ kind: String, _ props: [String: Any], at: Int? = nil) {
+        tell(["e": "patch", "patch": ["op": "put", "id": id, "kind": kind, "props": props, "at": at ?? 0]])
+    }
+    private func tell(_ events: [String: Any]...) {
+        for event in events {
+            if let line = try? JSONSerialization.data(withJSONObject: event), let event = try? JSONDecoder().decode(Event.self, from: line) { luna.take(event) }
+        }
     }
 
     /// A picture of Luna's own two windows. Other apps are never captured.

@@ -8,6 +8,9 @@ struct Row: Identifiable, Equatable {
     let id: String
     let kind: String
     var props: [String: Value]
+    /// Set when it takes the place of something with another id.
+    var instead: String?
+    var place: String { instead ?? id }
     func text(_ key: String) -> String { if case .text(let s)? = props[key] { s } else { "" } }
     func flag(_ key: String) -> Bool { props[key] == .flag(true) }
 }
@@ -28,7 +31,12 @@ struct Row: Identifiable, Equatable {
     private(set) var marked: String?
     private(set) var day: Row?
     private(set) var lede: Row?
+    /// A capability's own page. Only one of `day` and `page` is there at a time.
+    private(set) var page: Row?
+    /// The rows of the day, or the blocks of the page.
     private(set) var rows: [Row] = []
+    /// What is longer than its place right now, and so scrolls.
+    @ObservationIgnored var long: String?
     /// What is being typed, or nil when not typing.
     var typing: String? { didSet { if let typing, !typing.isEmpty, oldValue?.isEmpty == true { stopListening() } } }
     var pointing: String?
@@ -43,13 +51,17 @@ struct Row: Identifiable, Equatable {
     @ObservationIgnored var onChange: () -> Void = {}
     /// The person started typing, or put Luna away: stop listening.
     @ObservationIgnored var stopListening: () -> Void = {}
+    @ObservationIgnored var onTone: (Tone) -> Void = { _ in }
+    /// The tone owed when Luna next comes to rest. Only a change or a question earns one;
+    /// looking at something makes no sound.
+    @ObservationIgnored private var tone: Tone?
     @ObservationIgnored let timing = Timing()
     @ObservationIgnored private var sleeper: Task<Void, Never>?
     /// What is on screen is something to act on, so it stays until that is done.
     @ObservationIgnored private var stays = false
 
     /// Whether there is anything to press or point at. If not, every click goes to the Mac.
-    var touchable: Bool { awake && (day != nil || hold != nil || typing != nil) }
+    var touchable: Bool { awake && (day != nil || page != nil || hold != nil || typing != nil) }
     var showsDay: Bool { day != nil && hold == nil && draft == nil }
     /// A move of something already on screen is shown in its own row, not said twice.
     var glanceInRow: Bool { showsDay && glance?.to != nil && rows.contains { $0.id == marked } }
@@ -58,10 +70,16 @@ struct Row: Identifiable, Equatable {
         switch event.e {
         case "state":
             state = State(rawValue: event.state ?? "") ?? .idle
-            if state == .done || state == .hold { timing.finished() }
+            if state != .working { draft = nil } // the writing stopped, finished or not
+            if state == .done || state == .hold {
+                timing.finished()
+                if let tone { onTone(tone) }
+                tone = nil
+            }
         case "heard":
             words = event.text ?? ""
             settled = event.done ?? false
+            tone = nil
             if !words.isEmpty { timing.firstWords() }
         case "glance":
             (glance, soft) = (event.glance, event.soft ?? false)
@@ -71,9 +89,13 @@ struct Row: Identifiable, Equatable {
             timing.firstContent()
         case "trouble": trouble = event.text
         case "draft": draft = event.text
-        case "hold": (hold, draft) = (event.hold, nil)
+        case "hold":
+            if event.hold != hold { tone = .needsYes }
+            (hold, draft) = (event.hold, nil)
         case "held": (hold, draft) = (nil, nil)
-        case "moments": moments = event.list ?? []
+        case "moments":
+            if event.list != moments { tone = .done }
+            moments = event.list ?? []
         case "patch": if let patch = event.patch { apply(patch); timing.firstContent() }
         default: return
         }
@@ -85,18 +107,21 @@ struct Row: Identifiable, Equatable {
         case "put":
             let row = Row(id: p.id, kind: p.kind ?? "", props: p.props ?? [:])
             switch row.kind {
-            case "day": day = row
+            case "day": (day, page, lede, rows) = (row, nil, nil, [])
+            case "page": (day, page, lede, rows) = (nil, row, nil, [])
             case "lede": lede = row
-            case "rows": rows = []
-            default: rows.insert(row, at: min(p.at ?? rows.count, rows.count))
+            case "event", "task", "mail", "prose", "item", "note": rows.insert(row, at: min(p.at ?? rows.count, rows.count))
+            default: break // "rows" only groups the day's rows
             }
         case "set":
             let props = p.props ?? [:]
-            if p.id == day?.id { day?.props.merge(props) { $1 } } else if p.id == lede?.id { lede?.props.merge(props) { $1 } } else if let i = rows.firstIndex(where: { $0.id == p.id }) { rows[i].props.merge(props) { $1 } }
+            if p.id == day?.id { day?.props.merge(props) { $1 } } else if p.id == page?.id { page?.props.merge(props) { $1 } } else if p.id == lede?.id { lede?.props.merge(props) { $1 } } else if let i = rows.firstIndex(where: { $0.id == p.id }) { rows[i].props.merge(props) { $1 } }
         case "del":
-            if p.id == day?.id { (day, lede, rows) = (nil, nil, []) } else { rows.removeAll { $0.id == p.id } }
+            if [day?.id, page?.id].contains(p.id) { (day, page, lede, rows) = (nil, nil, nil, []) } else { rows.removeAll { $0.id == p.id } }
         default: break
         }
+        // the finished words take the place of the ones being written
+        if p.props?["text"] != nil { draft = nil }
     }
 
     /* what the person does */
@@ -154,7 +179,7 @@ struct Row: Identifiable, Equatable {
         awake = !folded && (awake || state != .idle || say != nil || trouble != nil || typing != nil || glance != nil || hold != nil)
         sleeper?.cancel()
         let resting = state == .idle || state == .done
-        if resting && day == nil && typing == nil && !stays {
+        if resting && day == nil && page == nil && typing == nil && !stays {
             let seconds = trouble != nil || say != nil ? 12.0 : 5.0
             sleeper = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(seconds))
