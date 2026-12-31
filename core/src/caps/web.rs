@@ -83,7 +83,7 @@ impl Capability for Web {
                 "Note what is being searched for.",
                 json!({ "type": "object", "properties": { "query": text }, "required": ["query"], "additionalProperties": false }),
             )
-            .hidden(),
+            .elsewhere(),
         ]
     }
 

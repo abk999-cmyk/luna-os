@@ -6,7 +6,8 @@
 //! visible until they do, and the event says whether they have even been asked.
 
 use crate::capability::{Capability, Kind, Outcome, Verb, input};
-use crate::date::Date;
+use crate::date::{Date, mentioned};
+use crate::decide::{same_name, words};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -74,8 +75,15 @@ struct Restore {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Asks {
+    to: String,
+    said: String,
+    today: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Asked {
-    who: String,
+    id: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -83,16 +91,35 @@ struct Load {
     events: Vec<Entry>,
 }
 
-/// "14:30" as minutes into the day.
+/// "14:30" (or "9:30") as minutes into the day.
 fn clock(time: &str) -> Result<u32, String> {
     let bad = || format!("{time} is not a time like 14:30.");
     let (h, m) = time.split_once(':').ok_or_else(bad)?;
+    if h.is_empty() || h.len() > 2 || m.len() != 2 || !time.chars().all(|c| c.is_ascii_digit() || c == ':') {
+        return Err(bad());
+    }
     let (h, m) = (h.parse::<u32>().map_err(|_| bad())?, m.parse::<u32>().map_err(|_| bad())?);
     if h < 24 && m < 60 { Ok(h * 60 + m) } else { Err(bad()) }
 }
 
+/// The one way a time is kept, so that times sort and compare as text.
+fn written(minutes: u32) -> String {
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
 fn label(day: &str) -> Result<String, String> {
     Date::parse(day).map(Date::short).ok_or_else(|| format!("{day} is not a date like 2027-01-15."))
+}
+
+impl Entry {
+    /// Whether these words name the slot this event is at now: its day, its date or its time.
+    fn is_named_in(&self, said: &str, today: Date) -> bool {
+        let Some(day) = Date::parse(&self.day) else { return false };
+        let (heard, long) = (words(said), words(&day.long())); // friday, 15, january
+        let number = heard.iter().any(|w| w.trim_end_matches(char::is_alphabetic) == long[1]);
+        let month = heard.iter().any(|w| w.len() >= 3 && long[2].starts_with(w.as_str()));
+        heard.contains(&long[0]) || (number && month) || mentioned(said, today).contains(&day) || said.contains(&self.time)
+    }
 }
 
 impl Calendar {
@@ -156,7 +183,7 @@ impl Calendar {
     /// The free slot nearest to `near`, on the half hour between 09:00 and 17:00.
     fn free(&self, id: &str, day: &str, minutes: u32, near: u32) -> Option<String> {
         let slots = (9 * 60..=(17 * 60u32).saturating_sub(minutes)).step_by(30).filter(|start| self.clash(id, day, *start, minutes).is_none());
-        slots.min_by_key(|start| start.abs_diff(near)).map(|s| format!("{:02}:{:02}", s / 60, s % 60))
+        slots.min_by_key(|start| start.abs_diff(near)).map(written)
     }
 }
 
@@ -186,8 +213,9 @@ impl Capability for Calendar {
             Verb::new("all", Kind::Read, "Reading your calendar", "", object(json!({}))).hidden(),
             Verb::new("plan", Kind::Read, "Checking for a free slot", "", object(json!({ "id": text, "day": text, "time": text }))).hidden(),
             Verb::new("restore", Kind::Change, "Putting it back", "", object(json!({}))).hidden(),
-            Verb::new("asked", Kind::Change, "Noting who was asked", "", object(json!({ "who": text }))).hidden(),
-            Verb::new("load", Kind::Read, "Reading your calendar", "", object(json!({}))).hidden(),
+            Verb::new("asks", Kind::Read, "Reading your calendar", "", object(json!({ "to": text, "said": text, "today": text }))).hidden(),
+            Verb::new("asked", Kind::Change, "Noting who was asked", "", object(json!({ "id": text }))).hidden(),
+            Verb::new("load", Kind::Change, "Reading your calendar", "", object(json!({}))).hidden(),
         ]
     }
 
@@ -216,11 +244,11 @@ impl Capability for Calendar {
                 let e = self.entries.iter().find(|e| e.id == a.id).ok_or_else(|| format!("No event has the id {}.", a.id))?;
                 let day = a.day.unwrap_or_else(|| e.day.clone());
                 label(&day)?;
-                let wanted = a.time.as_deref().unwrap_or(&e.time);
-                let clash = self.clash(&e.id, &day, clock(wanted)?, e.minutes);
+                let wanted = clock(a.time.as_deref().unwrap_or(&e.time))?;
+                let clash = self.clash(&e.id, &day, wanted, e.minutes);
                 let time = match (&a.time, clash) {
-                    (None, Some(_)) => self.free(&e.id, &day, e.minutes, clock(wanted)?).ok_or_else(|| "That day has no free slot.".to_string())?,
-                    _ => wanted.to_string(),
+                    (None, Some(_)) => self.free(&e.id, &day, e.minutes, wanted).ok_or_else(|| "That day has no free slot.".to_string())?,
+                    _ => written(wanted),
                 };
                 let clash = a.time.and(clash).map(|c| c.title.clone());
                 Ok(Outcome::new("", json!({ "id": e.id, "title": e.title, "with": e.with, "from_day": e.day, "from_time": e.time, "day": day, "time": time, "clash": clash })))
@@ -228,13 +256,15 @@ impl Capability for Calendar {
             "move" => {
                 let a: Move = input(args)?;
                 let day = label(&a.day)?;
-                clock(&a.time)?;
+                let time = written(clock(&a.time)?);
                 let entry = self.entry(&a.id)?;
                 let undo = json!({ "id": a.id, "day": entry.day, "time": entry.time, "asking": entry.asking });
                 // an event already waiting on someone keeps its original slot as the one it would return to
                 let (was_day, was_time) = entry.asking.take().map_or_else(|| (entry.day.clone(), entry.time.clone()), |old| (old.was_day, old.was_time));
-                entry.asking = entry.with.clone().map(|who| Asking { who, asked: false, was_day, was_time });
-                (entry.day, entry.time) = (a.day, a.time);
+                (entry.day, entry.time) = (a.day, time);
+                // back in that slot, there is nothing to ask
+                let moved = (&was_day, &was_time) != (&entry.day, &entry.time);
+                entry.asking = entry.with.clone().filter(|_| moved).map(|who| Asking { who, asked: false, was_day, was_time });
                 Ok(Outcome::new(format!("{} → {day} {}", entry.title, entry.time), json!(entry)).undo("calendar.restore", undo))
             }
             "restore" => {
@@ -243,19 +273,26 @@ impl Capability for Calendar {
                 (entry.day, entry.time, entry.asking) = (a.day, a.time, a.asking);
                 Ok(Outcome::new(format!("{} is back on {} {}", entry.title, label(&entry.day)?, entry.time), json!(entry)))
             }
+            // Which moves a message asks about: those waiting on whoever it went to, if it names
+            // where they would land. A message to them about something else asks nothing.
+            "asks" => {
+                let a: Asks = input(args)?;
+                let today = Date::parse(&a.today).ok_or("That is not a date.")?;
+                let about = self.entries.iter().filter(|e| e.asking.as_ref().is_some_and(|x| same_name(&a.to, &x.who)) && e.is_named_in(&a.said, today));
+                Ok(Outcome::new("", about.map(|e| json!(e.id)).collect()))
+            }
             "asked" => {
                 let a: Asked = input(args)?;
-                let who = a.who.to_lowercase();
-                for asking in self.entries.iter_mut().filter_map(|e| e.asking.as_mut()).filter(|x| who.contains(&x.who.to_lowercase())) {
+                if let Some(asking) = &mut self.entry(&a.id)?.asking {
                     asking.asked = true;
                 }
                 Ok(Outcome::new("", Value::Null))
             }
             "load" => {
-                let a: Load = input(args)?;
-                for e in &a.events {
+                let mut a: Load = input(args)?;
+                for e in &mut a.events {
                     label(&e.day)?;
-                    clock(&e.time)?;
+                    e.time = written(clock(&e.time)?);
                 }
                 self.entries = a.events;
                 Ok(Outcome::new(format!("{} events copied", self.entries.len()), Value::Null))
