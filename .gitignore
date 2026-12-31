@@ -1,0 +1,28 @@
+# Secrets: never commit. The API key lives in one of these, on this machine only.
+.env
+.env.*
+*.key
+*.pem
+secrets/
+.luna/
+
+# Build output
+target/
+.build/
+build/
+dist/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+node_modules/
+
+# Local data and recordings made while testing
+*.sqlite
+*.sqlite-*
+*.log
+
+# OS and editor
+.DS_Store
+.vscode/
+.idea/
+.claude/settings.local.json
