@@ -83,7 +83,7 @@ for _ in 0..<40 {
 let core = Core()
 core.wait(for: "ready")
 core.send(#"{"c":"hear","text":"What's on my plate today?","done":true}"#)
-core.wait(for: "moments")
+core.wait(for: "patch")
 var tap: [Double] = []
 for i in 0..<2000 {
     let done = i % 2 == 0
@@ -97,14 +97,16 @@ for i in 0..<2000 {
 var turn: [Double] = []
 for _ in 0..<200 {
     turn.append(micros {
-        core.send(#"{"c":"hear","text":"Move the dentist to Friday","done":true}"#)
+        core.send(#"{"c":"hear","text":"Move the dentist to Friday and tell them","done":true}"#)
         core.wait(for: "hold")
         core.send(#"{"c":"answer","yes":true}"#)
         core.wait(for: "held")
         core.wait(for: "moments")
     })
-    core.send(#"{"c":"back"}"#)
-    core.wait(for: "moments")
+    core.send(#"{"c":"back"}"#) // the message was sent, so undoing offers a correction: decline it
+    core.wait(for: "hold")
+    core.send(#"{"c":"answer","yes":false}"#)
+    core.wait(for: "held")
 }
 core.quit()
 

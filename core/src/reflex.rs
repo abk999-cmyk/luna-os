@@ -51,6 +51,11 @@ const PRONOUN: [&str; 3] = ["it", "this", "that"];
 const WEEKDAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 const NUMBERS: [&str; 12] = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
 
+/// The words that carry meaning, in order. Two hearings with the same gist ask the same thing.
+pub fn gist(heard: &str) -> Vec<String> {
+    words(heard).into_iter().filter(|w| !has(&FILLER, w)).collect()
+}
+
 fn has(set: &[&str], word: &str) -> bool {
     set.contains(&word)
 }

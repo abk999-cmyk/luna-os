@@ -12,10 +12,10 @@
 use crate::capability::{Kind, Preview, Registry};
 use crate::caps::{calendar::Calendar, mail::Mail, tasks::Tasks};
 use crate::date::{Date, mentioned};
-use crate::decide::{Ask, Decisions, Question, Rulebook, Tally, words};
+use crate::decide::{Ask, Decisions, Question, Rulebook, Tally};
 use crate::journal::{Call, Journal, MomentView};
 use crate::model::{Model, ModelEvent, Request, ToolResult};
-use crate::reflex::{Act, Heard, Item, Setting, understand};
+use crate::reflex::{Act, Heard, Item, Setting, gist, understand};
 use crate::stage::{Patch, Stage};
 use crate::view::{self, agreement, read, text};
 use serde::{Deserialize, Serialize};
@@ -110,7 +110,7 @@ pub enum Input {
 
 /// A question already put to the model while the person was still talking.
 struct Early {
-    said: Vec<String>,
+    gist: Vec<String>,
     /// What the model has answered so far, kept back until the sentence is finished.
     kept: Vec<ModelEvent>,
 }
@@ -350,15 +350,15 @@ impl Session {
         }
 
         // Ask the model early, a few times a sentence at most, and never about a word or two.
-        let said = words(heard);
-        let worth_it = !understood.rest.is_empty() && said.len() >= 4;
-        let news = self.early.as_ref().is_none_or(|e| e.said != said);
+        let gist = gist(heard);
+        let worth_it = !understood.rest.is_empty() && gist.len() >= 3;
+        let news = self.early.as_ref().is_none_or(|e| e.gist != gist);
         let paced = self.early_at.is_none_or(|at| at.elapsed() >= Duration::from_millis(350));
         if worth_it && news && paced && self.earlies < 4 && self.holds.is_empty() {
             self.earlies += 1;
             self.early_at = Some(Instant::now());
             self.ask_model(heard, understood);
-            self.early = Some(Early { said, kept: Vec::new() });
+            self.early = Some(Early { gist, kept: Vec::new() });
         }
     }
 
@@ -368,7 +368,7 @@ impl Session {
         if matches!(understood.act, Some(Act::Move { .. })) && !self.holds.is_empty() && understood.rest.is_empty() {
             understood.rest = "change the waiting message to match".into();
         }
-        let early = self.early.take().filter(|e| e.said == words(&heard) && !understood.rest.is_empty());
+        let early = self.early.take().filter(|e| e.gist == gist(&heard) && !understood.rest.is_empty());
         if early.is_none() {
             self.cut();
             if !understood.rest.is_empty() {
@@ -648,11 +648,13 @@ impl Session {
         (self.emit)(Event::Held { yes });
         if yes {
             let to = text(&call.args, "to").to_string();
+            let practice = self.caps.preview(&call.verb, &call.args).is_some_and(|p| p.practice);
             match self.exec(&call.verb, &call.args) {
                 Ok((_, summary)) => {
                     self.commit(true);
                     let _ = self.caps.call("calendar.asked", &json!({ "who": to }));
                     self.refresh();
+                    self.line(summary.clone(), if practice { "practice only" } else { "gone" });
                     self.remember("send it".into(), summary);
                 }
                 Err(why) => (self.emit)(Event::Trouble { text: why }),

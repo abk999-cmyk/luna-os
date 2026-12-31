@@ -16,21 +16,29 @@ Underneath, every capability (calendar, tasks, mail, files) is a headless module
 
 | Path | What it is |
 |---|---|
-| [`LUNA.md`](LUNA.md) | The one design document: what Luna is, how it should feel, how it is built. |
-| [`design/`](design/) | Clickable design prototypes (first pass). Open `design/index.html` in a browser. |
-| [`design/review/`](design/review/) | The review lens used before each round of work on the face, and the critiques so far. |
-| [`core/`](core/) | The headless core, in Rust: capabilities, the Stage, the undo journal, the loop. |
-| [`bench/`](bench/) | Speed measurements across the boundary between the core and a Swift face. |
+| [`LUNA.md`](LUNA.md) | The one design document: what Luna is, how it should feel, how it is built, how fast it is. |
+| [`face/`](face/) | The native Mac face, in Swift: the key, hearing, the line of light. |
+| [`core/`](core/) | The headless core, in Rust: capabilities, reflexes, the undo journal, the loop. |
+| [`design/`](design/) | The first-pass HTML prototypes, and in `review/` the lens and critiques. |
+| [`bench/`](bench/) | Speed across the boundary between core and face. |
 
 ## Run it
 
+Needs a Mac with Apple silicon, macOS 26, Xcode and Rust.
+
 ```bash
-cd core && cargo test                  # the promises, checked end to end
-cargo run --release -- bench           # how fast the core is by itself
-cargo run --release                    # the core as a process: JSON lines in, JSON lines out
-cargo run --release -- ask "..."        # one live request, timed (needs a key in .env; costs a fraction of a cent)
+./face/build.sh                  # builds face/build/Luna.app
+open face/build/Luna.app         # hold right Command and talk; the moon in the menu bar quits
+```
+
+Without a model key in `.env` (`ANTHROPIC_API_KEY=...`), Luna still answers everything that needs no model.
+
+```bash
+cd core && cargo test            # the promises, checked end to end
+./face/rehearse.sh               # plays the demo on screen with a recording and saves pictures
+./face/measure.sh                # times the demo with a synthesised voice and the live model
 ```
 
 ## Status
 
-The look is chosen (Horizon) and revised after a design critique (`design/review/`). The core works on a made-up day, with a recorded model for tests and Claude Haiku live: the day appears on half a sentence, taps and undo need no model, a move that needs someone's agreement is shown as asked-for and not settled, and nothing irreversible happens without a plain yes. There is no native face, no speech and no real account yet.
+The twenty-second demo runs end to end on a made-up week. Mail is practice only: nothing leaves the Mac. See "Not built yet" in LUNA.md.
