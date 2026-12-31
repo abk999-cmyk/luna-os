@@ -1,0 +1,10 @@
+{
+  "when": ["dentist", "afternoon"],
+  "steps": [
+    { "after_ms": 700, "call": { "verb": "calendar.free", "args": { "day": "2027-01-15", "minutes": 45 } } },
+    { "round": true },
+    { "after_ms": 500, "call": { "verb": "calendar.move", "args": { "id": "ev-dentist", "day": "2027-01-15", "time": "15:00" } } },
+    { "round": true },
+    { "after_ms": 300, "text": "Friday at three is clear." }
+  ]
+}

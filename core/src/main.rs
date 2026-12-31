@@ -3,7 +3,7 @@
 //! `luna-core bench` measures how long the core itself takes, with the model's own
 //! waiting time taken out.
 
-use luna_core::claude::Claude;
+use luna_core::claude::{Claude, spent};
 use luna_core::model::{Model, ScriptedModel};
 use luna_core::session::{Command, Event, Input, Session};
 use serde_json::json;
@@ -15,7 +15,7 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         None | Some("serve") => serve(),
         Some("bench") => bench(),
-        Some("ask") => ask(&std::env::args().skip(2).collect::<Vec<_>>().join(" ")),
+        Some("ask") => ask(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some(other) => {
             eprintln!("luna-core: unknown command {other}. Use serve, bench or ask.");
             std::process::exit(2);
@@ -48,7 +48,7 @@ fn serve() {
             }
         }
     });
-    let (session, rx) = Session::demo(model(), move |event| {
+    let (mut session, rx) = Session::demo(model(), move |event| {
         let mut line = serde_json::to_value(&event).expect("events are plain data");
         line["us"] = json!(started.elapsed().as_micros() as u64);
         let _ = lines.send(line.to_string());
@@ -73,42 +73,42 @@ fn serve() {
         let _ = inbox.send(Input::Command(Command::Quit));
     });
     session.run(rx);
+    // Counts only, never words: how often the machine decided by itself.
+    let _ = std::fs::create_dir_all(luna_core::claude::home());
+    let _ = std::fs::write(luna_core::claude::home().join("decisions.json"), json!(session.tally()).to_string());
+    drop(session);
     let _ = writer.join(); // everything said is written before the core exits
 }
 
-/// One live request on the made-up day, printed as it happens with the time of each event.
-/// A hold is answered with yes, so the whole path is timed; the made-up mail goes nowhere.
-fn ask(utterance: &str) {
+/// A live conversation on the made-up week, one sentence per argument, printed as it happens
+/// with the time since each sentence ended. The made-up mail goes nowhere.
+fn ask(sentences: &[String]) {
     let claude = match Claude::new() {
         Ok(claude) => Arc::new(claude),
         Err(why) => return eprintln!("luna-core: {why}"),
     };
-    let before = claude.spend();
+    let before = spent();
     let started: Arc<Mutex<Instant>> = Arc::new(Mutex::new(Instant::now()));
     let clock = started.clone();
-    let (mut session, rx) = Session::demo(claude.clone(), move |event| {
+    let (mut session, rx) = Session::demo(claude, move |event| {
         let ms = clock.lock().unwrap().elapsed().as_secs_f64() * 1000.0;
-        let line = match &event {
-            Event::Patch { patch } => serde_json::to_string(patch).unwrap_or_default().chars().take(110).collect(),
-            other => serde_json::to_string(other).unwrap_or_default(),
-        };
-        println!("{ms:8.0} ms  {line}");
+        println!("{ms:8.0} ms  {}", serde_json::to_string(&event).unwrap_or_default().chars().take(400).collect::<String>());
     });
-    session.handle(hear("What's on my plate today?", true));
-    println!("--- {utterance}");
-    *started.lock().unwrap() = Instant::now();
-    session.handle(hear(utterance, true));
-    session.settle(&rx);
-    if session.state() == luna_core::session::State::Hold {
-        session.handle(Input::Command(Command::Answer { yes: true }));
+    session.handle(Input::Command(Command::Listen));
+    std::thread::sleep(Duration::from_millis(1200)); // about as long as it takes to say something
+    for sentence in sentences {
+        println!("--- {sentence}");
+        *started.lock().unwrap() = Instant::now();
+        session.handle(hear(sentence, true));
         session.settle(&rx);
     }
-    let after = claude.spend();
+    let after = spent();
     println!("--- {} requests, {} tokens in, {} out, ${:.5} this run, ${:.4} in all", after.requests - before.requests, after.input_tokens - before.input_tokens, after.output_tokens - before.output_tokens, after.usd - before.usd, after.usd);
+    println!("--- decided on the machine: {}", json!(session.tally()));
 }
 
 fn hear(text: &str, done: bool) -> Input {
-    Input::Command(Command::Hear { text: text.into(), done })
+    Input::Command(Command::Hear { text: text.into(), done, pointing: None })
 }
 
 fn bench() {
@@ -146,7 +146,7 @@ fn bench() {
         // A whole model turn (find, check, move, hold, send) with a model that answers
         // instantly: what is left is the core's own share of the wait.
         let t = Instant::now();
-        session.handle(hear("Move the dentist to Friday", true));
+        session.handle(hear("Move the dentist to Friday and tell them", true));
         session.settle(&rx);
         session.handle(Input::Command(Command::Answer { yes: true }));
         session.settle(&rx);

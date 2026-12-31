@@ -97,6 +97,19 @@ impl Capability for Mail {
             body: field("body").split("\n\n").map(String::from).collect(),
             yes: "Send".into(),
             no: "Not now".into(),
+            practice: true,
         }
+    }
+
+    fn correction(&self, verb: &str, args: &Value) -> Option<Value> {
+        let field = |key: &str| args.get(key).and_then(Value::as_str);
+        let subject = field("subject")?;
+        (verb == "send").then(|| {
+            json!({
+                "to": field("to"),
+                "subject": format!("Re: {subject}"),
+                "body": "Hello,\n\nPlease disregard my last message. Nothing needs to change.\n\nThank you, and sorry for the confusion.",
+            })
+        })
     }
 }

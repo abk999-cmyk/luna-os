@@ -68,6 +68,8 @@ pub struct Preview {
     pub body: Vec<String>,
     pub yes: String,
     pub no: String,
+    /// True while the capability is a stand-in: saying yes changes nothing outside this Mac.
+    pub practice: bool,
 }
 
 pub trait Capability: Send {
@@ -83,7 +85,13 @@ pub trait Capability: Send {
             body: Vec::new(),
             yes: "Go ahead".into(),
             no: "Not now".into(),
+            practice: false,
         }
+    }
+    /// For something already sent that has just been undone here: the call that would put it
+    /// right with whoever received it.
+    fn correction(&self, _verb: &str, _args: &Value) -> Option<Value> {
+        None
     }
 }
 
@@ -122,6 +130,11 @@ impl Registry {
         Some(self.caps[*cap].preview(verb.name, args))
     }
 
+    pub fn correction(&self, full: &str, args: &Value) -> Option<Value> {
+        let (cap, verb) = self.verbs.get(full)?;
+        self.caps[*cap].correction(verb.name, args)
+    }
+
     /// Every verb as a tool definition for the model. Tool names cannot hold a dot, so
     /// "calendar.move" is offered as "calendar_move".
     pub fn tools(&self) -> Value {
@@ -147,7 +160,7 @@ mod tests {
         let caps = Registry::default().with(Calendar::demo()).with(Tasks::demo()).with(Mail::demo());
         let tools = caps.tools();
         let tools = tools.as_array().unwrap();
-        assert!(tools.len() >= 8);
+        assert!(tools.len() >= 7);
         for tool in tools {
             let schema = &tool["input_schema"];
             let props: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();

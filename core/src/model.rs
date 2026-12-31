@@ -17,8 +17,10 @@ pub struct Request {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModelEvent {
-    /// More of the model's reply to the person, as it is written.
+    /// The model's reply to the person.
     Text(String),
+    /// A verb call that is still being written: its input so far, as unfinished JSON.
+    Writing { verb: String, json: String },
     /// Run this verb.
     Call { id: String, verb: String, args: Value },
     /// The model has asked for everything it wants this round and now waits for the results.
@@ -37,6 +39,9 @@ pub struct ToolResult {
 }
 
 pub trait Model: Send + Sync {
+    /// The person has started to speak; get ready to answer quickly.
+    fn warm(&self) {}
+
     /// Answers one request, on a thread of its own. `emit` returns false once nobody is
     /// listening (the person cut in): stop at once. After each `Round`, the results of that
     /// round's calls arrive on `results`.
@@ -78,7 +83,7 @@ pub struct ScriptedModel {
 
 impl ScriptedModel {
     pub fn new(pace: f64) -> ScriptedModel {
-        let recordings = [include_str!("../recordings/dentist.json")].iter().map(|json| serde_json::from_str(json).expect("recordings ship with the core and are valid")).collect();
+        let recordings = [include_str!("../recordings/dentist.json"), include_str!("../recordings/shorter.json"), include_str!("../recordings/afternoon.json")].iter().map(|json| serde_json::from_str(json).expect("recordings ship with the core and are valid")).collect();
         ScriptedModel { recordings, pace }
     }
 }

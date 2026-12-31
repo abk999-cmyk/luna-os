@@ -1,28 +1,27 @@
-//! Time: everything Luna did, as moments that can be pulled back and brought forward.
+//! Time: everything Luna changed, as moments that can be pulled back and brought forward.
 //!
-//! The journal only keeps the record. It hands back the actions to perform and the
-//! session performs them, so undo runs through exactly the same doors as the original act.
+//! The journal only keeps the record. It hands back the calls to make and the session makes
+//! them, so undo runs through exactly the same doors as the original act.
 
-use crate::stage::Patch;
 use serde::Serialize;
 use serde_json::Value;
 
-/// One thing that was done, in a form that can be done again.
+/// One call to a capability verb.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Action {
-    /// A change to the Stage that no view owns (something the model composed by hand).
-    Patch(Patch),
-    /// A call to a capability verb.
-    Call { verb: String, args: Value },
+pub struct Call {
+    pub verb: String,
+    pub args: Value,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct Moment {
     label: String,
-    did: Vec<Action>,
-    undo: Vec<Action>, // already in the order to perform
+    did: Vec<Call>,
+    undo: Vec<Call>, // already in the order to make them
     on: bool,
-    locked: bool,
+    /// Set when this moment cannot be pulled back (a sent email), with whether a
+    /// correction has already been offered for it.
+    sent: Option<bool>,
 }
 
 /// What the face needs to draw the timeline.
@@ -33,60 +32,57 @@ pub struct MomentView {
     pub locked: bool,
 }
 
+/// What pulling back one moment takes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pulled {
+    pub label: String,
+    pub undo: Vec<Call>,
+    /// Something that was sent on the strength of this moment and is now out of date.
+    pub out_of_date: Option<Call>,
+}
+
 #[derive(Debug, Default)]
 pub struct Journal {
     moments: Vec<Moment>,
-    open: Option<Moment>,
+    open: Vec<(Call, Vec<Call>)>,
 }
 
 impl Journal {
-    /// Names the moment being recorded, starting one if none is open.
-    pub fn begin(&mut self, label: &str) {
-        match &mut self.open {
-            Some(m) => m.label = label.into(),
-            None => self.open = Some(Moment { label: label.into(), did: Vec::new(), undo: Vec::new(), on: true, locked: false }),
-        }
+    /// Records one call and how to undo it, as part of the moment being made.
+    pub fn record(&mut self, did: Call, undo: Vec<Call>) {
+        self.open.push((did, undo));
     }
 
-    /// Records one act and how to undo it. Later acts are undone first.
-    pub fn record(&mut self, did: Action, undo: Vec<Action>) {
-        if self.open.is_none() {
-            self.begin("Change");
+    /// Closes the moment being made. `sent` marks one that cannot be pulled back. A moment in
+    /// which nothing changed leaves no trace; a new one discards what was pulled back before it.
+    pub fn commit(&mut self, label: &str, sent: bool) -> bool {
+        if self.open.is_empty() {
+            return false;
         }
-        let m = self.open.as_mut().expect("just opened");
-        m.did.push(did);
-        m.undo.splice(0..0, undo);
+        let mut moment = Moment { label: label.into(), did: Vec::new(), undo: Vec::new(), on: true, sent: sent.then_some(false) };
+        for (did, undo) in self.open.drain(..) {
+            moment.did.push(did);
+            moment.undo.splice(0..0, undo); // later calls are undone first
+        }
+        self.moments.retain(|m| m.on);
+        self.moments.push(moment);
+        true
     }
 
-    /// Marks the open moment as something that cannot be pulled back (a sent email, a payment).
-    pub fn lock(&mut self) {
-        if let Some(m) = &mut self.open {
-            m.locked = true;
-        }
-    }
-
-    /// Closes the open moment. A moment in which nothing happened leaves no trace.
-    /// A new act discards anything that was pulled back and never brought forward.
-    pub fn commit(&mut self) -> bool {
-        match self.open.take() {
-            Some(m) if !m.did.is_empty() => {
-                self.moments.retain(|m| m.on);
-                self.moments.push(m);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Pulls back the latest moment that can be pulled back. Returns its label and what to perform.
-    pub fn back(&mut self) -> Option<(String, Vec<Action>)> {
-        let m = self.moments.iter_mut().rev().find(|m| m.on && !m.locked)?;
-        m.on = false;
-        Some((m.label.clone(), m.undo.clone()))
+    /// Pulls back the latest moment that can be pulled back.
+    pub fn back(&mut self) -> Option<Pulled> {
+        let at = self.moments.iter().rposition(|m| m.on && m.sent.is_none())?;
+        self.moments[at].on = false;
+        let out_of_date = self.moments.get_mut(at + 1).filter(|next| next.sent == Some(false)).and_then(|next| {
+            next.sent = Some(true);
+            next.did.last().cloned()
+        });
+        let m = &self.moments[at];
+        Some(Pulled { label: m.label.clone(), undo: m.undo.clone(), out_of_date })
     }
 
     /// Brings forward the earliest moment that was pulled back.
-    pub fn forward(&mut self) -> Option<(String, Vec<Action>)> {
+    pub fn forward(&mut self) -> Option<(String, Vec<Call>)> {
         let m = self.moments.iter_mut().find(|m| !m.on)?;
         m.on = true;
         Some((m.label.clone(), m.did.clone()))
@@ -97,12 +93,7 @@ impl Journal {
     pub fn view(&self) -> Vec<MomentView> {
         const RECENT: usize = 24;
         let skip = self.moments.len().saturating_sub(RECENT);
-        self.moments[skip..].iter().map(|m| MomentView { label: m.label.clone(), on: m.on, locked: m.locked }).collect()
-    }
-
-    /// How many moments there are in all, including those too old to be in `view`.
-    pub fn len(&self) -> usize {
-        self.moments.len()
+        self.moments[skip..].iter().map(|m| MomentView { label: m.label.clone(), on: m.on, locked: m.sent.is_some() }).collect()
     }
 }
 
@@ -111,14 +102,16 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn call(n: i64) -> Action {
-        Action::Call { verb: "counter.add".into(), args: json!({ "n": n }) }
+    fn call(n: i64) -> Call {
+        Call { verb: "counter.add".into(), args: json!({ "n": n }) }
     }
-
     fn act(j: &mut Journal, label: &str, n: i64) {
-        j.begin(label);
         j.record(call(n), vec![call(-n)]);
-        assert!(j.commit());
+        assert!(j.commit(label, false));
+    }
+    fn send(j: &mut Journal, n: i64) {
+        j.record(call(n), vec![]);
+        assert!(j.commit("sent", true));
     }
 
     #[test]
@@ -126,9 +119,8 @@ mod tests {
         let mut j = Journal::default();
         act(&mut j, "one", 1);
         act(&mut j, "two", 2);
-
-        assert_eq!(j.back(), Some(("two".into(), vec![call(-2)])));
-        assert_eq!(j.back(), Some(("one".into(), vec![call(-1)])));
+        assert_eq!(j.back().unwrap().undo, [call(-2)]);
+        assert_eq!(j.back().unwrap().undo, [call(-1)]);
         assert_eq!(j.back(), None);
         assert_eq!(j.forward(), Some(("one".into(), vec![call(1)])));
         assert_eq!(j.forward(), Some(("two".into(), vec![call(2)])));
@@ -136,46 +128,35 @@ mod tests {
     }
 
     #[test]
-    fn steps_inside_a_moment_undo_in_reverse() {
+    fn calls_inside_a_moment_undo_in_reverse() {
         let mut j = Journal::default();
-        j.begin("both");
         j.record(call(1), vec![call(-1)]);
         j.record(call(2), vec![call(-2)]);
-        j.commit();
-        assert_eq!(j.back().unwrap().1, vec![call(-2), call(-1)]);
+        j.commit("both", false);
+        assert_eq!(j.back().unwrap().undo, [call(-2), call(-1)]);
     }
 
     #[test]
-    fn a_new_act_drops_what_was_pulled_back() {
+    fn a_new_moment_drops_what_was_pulled_back_and_an_empty_one_leaves_no_trace() {
         let mut j = Journal::default();
         act(&mut j, "one", 1);
         act(&mut j, "two", 2);
         j.back();
+        assert!(!j.commit("nothing happened", false));
         act(&mut j, "three", 3);
-        let labels: Vec<_> = j.view().into_iter().map(|m| m.label).collect();
-        assert_eq!(labels, ["one", "three"]);
+        assert_eq!(j.view().into_iter().map(|m| m.label).collect::<Vec<_>>(), ["one", "three"]);
         assert_eq!(j.forward(), None);
     }
 
     #[test]
-    fn a_locked_moment_stays_and_earlier_ones_can_still_be_pulled_back() {
+    fn a_sent_moment_stays_and_is_reported_out_of_date_once() {
         let mut j = Journal::default();
         act(&mut j, "move", 1);
-        j.begin("send");
-        j.record(Action::Call { verb: "mail.send".into(), args: json!({}) }, vec![]);
-        j.lock();
-        j.commit();
-
-        assert_eq!(j.back().unwrap().0, "move");
-        assert_eq!(j.back(), None);
-        assert_eq!(j.view()[1], MomentView { label: "send".into(), on: true, locked: true });
-    }
-
-    #[test]
-    fn an_empty_moment_leaves_no_trace() {
-        let mut j = Journal::default();
-        j.begin("nothing happened");
-        assert!(!j.commit());
-        assert!(j.view().is_empty());
+        send(&mut j, 9);
+        assert_eq!(j.back(), Some(Pulled { label: "move".into(), undo: vec![call(-1)], out_of_date: Some(call(9)) }));
+        assert_eq!(j.back(), None, "the sent moment itself cannot be pulled back");
+        assert!(j.view()[1].locked && j.view()[1].on);
+        j.forward();
+        assert_eq!(j.back().unwrap().out_of_date, None, "a correction is offered once");
     }
 }

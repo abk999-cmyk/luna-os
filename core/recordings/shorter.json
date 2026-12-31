@@ -1,0 +1,7 @@
+{
+  "when": ["shorter"],
+  "steps": [
+    { "after_ms": 700, "call": { "verb": "mail.send", "args": { "to": "Brightsmile Dental", "subject": "Moving my Tuesday appointment", "body": "Could my Tuesday 14:30 appointment move to Friday 15 January at 14:30? Thank you." } } },
+    { "round": true }
+  ]
+}
