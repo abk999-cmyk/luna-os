@@ -86,7 +86,7 @@ import SwiftUI
         await wait(700); shoot("8-correction")
         luna.answer(false)
         await wait(600)
-        luna.complain("I could not reach the model. Your day, ticking, moving and undo still work.")
+        luna.complain("I could not get an answer. Your day, ticking, moving and undo still work.")
         await wait(700); shoot("9-trouble")
         luna.putAway()
         await wait(500)
@@ -105,6 +105,7 @@ import SwiftUI
         }
         put("page", "page", ["title": "Goodbye, Sam", "meta": "Written just now"])
         put("piece", "prose", ["text": piece, "copy": true], at: 0)
+        tell(["e": "undrafted"])
         tell(["e": "state", "state": "done"])
         await wait(800); shoot("11-written")
 

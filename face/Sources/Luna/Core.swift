@@ -53,6 +53,7 @@ struct Event: Decodable {
     let patch: Patch?
     let list: [Moment]?
     let hold: Hold?
+    let number: Int?
     let more: Int?
     let yes: Bool?
 }
@@ -69,6 +70,10 @@ final class Core {
         process.arguments = ["serve"]
         var environment = ProcessInfo.processInfo.environment
         environment["LUNA_MODEL_LIVE"] = live ? "1" : "0"
+        if live { // the recording always plays the same week
+            environment["LUNA_TODAY"] = RealCalendar.today
+            environment["LUNA_NAME"] = NSFullUserName().split(separator: " ").first.map(String.init)
+        }
         process.environment = environment
         process.standardInput = input
         process.standardOutput = output

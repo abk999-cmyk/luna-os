@@ -26,25 +26,34 @@ struct Send {
 struct Nothing {}
 
 pub struct Mail {
+    /// The made-up address book.
+    contacts: Vec<(&'static str, &'static str)>,
     waiting: Vec<Message>,
     outbox: Vec<Send>,
-}
-
-/// The made-up address book: a name or an address in it becomes "Name <address>". Anything
-/// else is kept as given.
-fn address(to: &str) -> String {
-    const CONTACTS: [(&str, &str); 3] = [("Brightsmile Dental", "front-desk@brightsmile.example"), ("Maya Chen", "maya@studio.example"), ("Hollis Lettings", "office@hollis.example")];
-    let wanted = to.to_lowercase();
-    match CONTACTS.iter().find(|(name, addr)| if to.contains('@') { wanted.contains(addr) } else { same_name(to, name) }) {
-        Some((name, addr)) => format!("{name} <{addr}>"),
-        None => to.to_string(),
-    }
+    /// Who the messages are from. It is added here, so the model is never told the name.
+    name: Option<String>,
 }
 
 impl Mail {
-    pub fn demo() -> Mail {
+    pub fn demo(name: Option<String>) -> Mail {
         let m = |id: &str, from: &str, subject: &str| Message { id: id.into(), from: from.into(), subject: subject.into() };
-        Mail { waiting: vec![m("m-maya", "Maya Chen", "Thursday or Friday for the walkthrough?"), m("m-hollis", "Hollis Lettings", "Boiler inspection window")], outbox: Vec::new() }
+        let contacts = vec![("Brightsmile Dental", "front-desk@brightsmile.example"), ("Maya Chen", "maya@studio.example"), ("Hollis Lettings", "office@hollis.example")];
+        Mail { contacts, waiting: vec![m("m-maya", "Maya Chen", "Thursday or Friday for the walkthrough?"), m("m-hollis", "Hollis Lettings", "Boiler inspection window")], outbox: Vec::new(), name }
+    }
+
+    /// A name or an address in the address book becomes "Name <address>". Anything else is kept
+    /// as given.
+    fn address(&self, to: &str) -> String {
+        let wanted = to.to_lowercase();
+        match self.contacts.iter().find(|(name, addr)| if to.contains('@') { wanted.contains(addr) } else { same_name(to, name) }) {
+            Some((name, addr)) => format!("{name} <{addr}>"),
+            None => to.to_string(),
+        }
+    }
+
+    /// The message as it goes, and as it is shown before it goes.
+    fn signed(&self, body: &str) -> String {
+        self.name.as_ref().map_or_else(|| body.into(), |name| format!("{}\n\n{name}", body.trim_end()))
     }
 }
 
@@ -66,6 +75,7 @@ impl Capability for Mail {
             )
             .streams("body"),
             Verb::new("sent", Kind::Read, "Checking what was sent", "List the emails sent so far.", nothing()),
+            Verb::new("clear", Kind::Change, "Putting the made-up mail away", "", nothing()).hidden(),
         ]
     }
 
@@ -78,7 +88,8 @@ impl Capability for Mail {
             }
             "send" => {
                 let mut a: Send = input(args)?;
-                a.to = address(&a.to);
+                a.to = self.address(&a.to);
+                a.body = self.signed(&a.body);
                 let summary = format!("Sent to {}", a.to.split('<').next().unwrap_or(&a.to).trim());
                 let sent = json!({ "sent": true, "to": a.to });
                 self.outbox.push(a);
@@ -88,6 +99,12 @@ impl Capability for Mail {
                 let _: Nothing = input(args)?;
                 Ok(Outcome::new(format!("{} sent", self.outbox.len()), json!(self.outbox)))
             }
+            "clear" => {
+                let _: Nothing = input(args)?;
+                self.waiting.clear();
+                self.contacts.clear();
+                Ok(Outcome::new("", Value::Null))
+            }
             other => Err(format!("mail has no verb called {other}.")),
         }
     }
@@ -95,10 +112,10 @@ impl Capability for Mail {
     fn preview(&self, _verb: &str, args: &Value) -> Preview {
         let field = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").to_string();
         Preview {
-            title: format!("Send this to {}?", address(&field("to")).split('<').next().unwrap_or_default().trim()),
+            title: format!("Send this to {}?", self.address(&field("to")).split('<').next().unwrap_or_default().trim()),
             why: "An email cannot be pulled back, so I am holding it for your yes.".into(),
-            fields: vec![("To".into(), address(&field("to"))), ("Subject".into(), field("subject"))],
-            body: field("body").split("\n\n").map(String::from).collect(),
+            fields: vec![("To".into(), self.address(&field("to"))), ("Subject".into(), field("subject"))],
+            body: self.signed(&field("body")).split("\n\n").map(String::from).collect(),
             yes: "Send".into(),
             no: "Not now".into(),
             practice: true,

@@ -41,9 +41,9 @@ pub enum Command {
     },
     /// The key has gone down. Nothing has been heard yet.
     Listen,
-    /// The answer to a hold. With the `id` of the message it is about, it counts only while
+    /// The answer to a hold. With the `number` of the message it is about, it counts only while
     /// that message is the one on show.
-    Answer { yes: bool, #[serde(default)] id: Option<u64> },
+    Answer { yes: bool, #[serde(default)] number: Option<u64> },
     /// A direct touch: run this verb now, without the model.
     Touch { verb: String, #[serde(default)] args: Value },
     Back,
@@ -82,9 +82,9 @@ pub enum Event {
     Trace { text: String, verb: Option<String>, ms: Option<f64> },
     Patch { patch: Patch },
     Moments { list: Vec<MomentView> },
-    /// Luna has stopped and is waiting for a yes. `id` names this exact message, and new words
-    /// get a new one. `more` counts others waiting behind it.
-    Hold { id: u64, hold: Preview, more: usize },
+    /// Luna has stopped and is waiting for a yes. `number` is for this exact message, and new
+    /// words get a new one. `more` counts others waiting behind it.
+    Hold { number: u64, hold: Preview, more: usize },
     Held { yes: bool },
 }
 
@@ -122,7 +122,7 @@ enum Showing {
 
 /// An irreversible call waiting for the person.
 struct Held {
-    id: u64,
+    number: u64,
     call: Call,
     /// For a message that puts right an undone moment: that moment.
     corrects: Option<u64>,
@@ -188,12 +188,18 @@ pub struct Session {
 }
 
 impl Session {
-    /// A session over the made-up week, with no real account anywhere near it.
+    /// A session over the made-up week, with no real account anywhere near it. The week always
+    /// begins on the same day, so that tests and recordings do.
     pub fn demo(model: Arc<dyn Model>, emit: impl FnMut(Event) + Send + 'static) -> (Session, Receiver<Input>) {
+        Session::demo_for(model, Date::parse("2027-01-12").expect("a valid date"), None, emit)
+    }
+
+    /// The same, beginning on a day of your choosing, with messages signed by `name`.
+    pub fn demo_for(model: Arc<dyn Model>, today: Date, name: Option<String>, emit: impl FnMut(Event) + Send + 'static) -> (Session, Receiver<Input>) {
         let (inbox, rx) = channel();
         let session = Session {
             stage: Stage::default(),
-            caps: Registry::default().with(Calendar::demo()).with(Tasks::demo()).with(Mail::demo()).with(Writing::demo()).with(Files::demo()).with(Web::demo()),
+            caps: Registry::default().with(Calendar::demo(today)).with(Tasks::demo(today)).with(Mail::demo(name)).with(Writing::demo()).with(Files::demo()).with(Web::demo()),
             journal: Journal::default(),
             decisions: Decisions::new(Rulebook),
             showing: None,
@@ -204,7 +210,7 @@ impl Session {
             model,
             inbox,
             emit: Box::new(emit),
-            today: Date::parse("2027-01-12").expect("a valid date"),
+            today,
             state: State::Idle,
             turn: 0,
             live: Arc::new(AtomicU64::new(0)),
@@ -276,7 +282,7 @@ impl Session {
                 self.set_state(State::Listening);
                 self.model.warm();
             }
-            Command::Answer { yes, id } => self.answer(yes, id),
+            Command::Answer { yes, number } => self.answer(yes, number),
             Command::Touch { verb, args } => self.touch(verb, args),
             Command::Back => self.back(),
             Command::Forward => self.forward(),
@@ -298,6 +304,9 @@ impl Session {
                         self.cut();
                         self.sentence = Sentence::default();
                         self.drop_holds(|_| true); // they were about the calendar that is gone
+                        for made_up in ["tasks.clear", "mail.clear"] {
+                            let _ = self.caps.call(made_up, &json!({})); // a real day has nothing invented in it
+                        }
                         self.show(None);
                         (self.today, self.focus, self.journal) = (day, None, Journal::default());
                         self.history.clear();
@@ -686,7 +695,7 @@ impl Session {
 
     fn held(&mut self, call: Call, corrects: Option<u64>) -> Held {
         self.held += 1;
-        Held { id: self.held, call, corrects }
+        Held { number: self.held, call, corrects }
     }
 
     /// Holds a message the model has written. It takes the place of one already waiting for the
@@ -712,9 +721,9 @@ impl Session {
     }
 
     fn show_hold(&mut self) {
-        let shown = self.holds.front().and_then(|held| Some((held.id, self.caps.preview(&held.call.verb, &held.call.args)?)));
-        if let Some((id, hold)) = shown {
-            (self.emit)(Event::Hold { id, hold, more: self.holds.len() - 1 });
+        let shown = self.holds.front().and_then(|held| Some((held.number, self.caps.preview(&held.call.verb, &held.call.args)?)));
+        if let Some((number, hold)) = shown {
+            (self.emit)(Event::Hold { number, hold, more: self.holds.len() - 1 });
             self.drafting = false;
         }
     }
@@ -738,8 +747,8 @@ impl Session {
         self.rest(State::Hold);
     }
 
-    fn answer(&mut self, yes: bool, id: Option<u64>) {
-        if self.holds.front().is_none_or(|held| id.is_some_and(|id| id != held.id)) {
+    fn answer(&mut self, yes: bool, number: Option<u64>) {
+        if self.holds.front().is_none_or(|held| number.is_some_and(|number| number != held.number)) {
             return; // nothing is waiting, or not the message this was about
         }
         if yes && self.overtaken {
@@ -784,15 +793,15 @@ impl Session {
 
     fn back(&mut self) {
         self.cut();
-        let mut page = None;
-        let pulled = self.journal.back(|call| replay(&mut self.caps, call, &mut page));
+        let (mut page, mut how) = (None, String::new());
+        let pulled = self.journal.back(|call| replay(&mut self.caps, call, &mut page).map(|now| how = now));
         self.replayed(page);
         if let Some(Err(why)) = pulled {
             return self.not_replayed(why);
         }
         self.drop_holds(|held| held.corrects.is_none()); // a message about a change that is going away goes with it
         let Some(Ok(pulled)) = pulled else { return self.rest(State::Idle) };
-        self.told("Undone", pulled.label);
+        self.told("Undone", pulled.label, how);
         // Something already sent cannot be pulled back, so offer to put it right.
         for sent in pulled.out_of_date {
             if let Some(args) = self.caps.correction(&sent.verb, &sent.args) {
@@ -807,13 +816,13 @@ impl Session {
     fn forward(&mut self) {
         self.cut();
         let mut page = None;
-        let brought = self.journal.forward(|call| replay(&mut self.caps, call, &mut page));
+        let brought = self.journal.forward(|call| replay(&mut self.caps, call, &mut page).map(drop));
         self.replayed(page);
         match brought {
             Some(Err(why)) => return self.not_replayed(why),
             Some(Ok((id, label))) => {
                 self.drop_holds(|held| held.corrects == Some(id)); // the message it was to put right is true again
-                self.told("Done again", label);
+                self.told("Done again", label.clone(), label);
             }
             None => {}
         }
@@ -835,9 +844,10 @@ impl Session {
         self.rest(State::Done);
     }
 
-    fn told(&mut self, word: &str, label: String) {
+    /// Says what undo or redo did: `now` is how things stand because of it.
+    fn told(&mut self, word: &str, label: String, now: String) {
         let line = format!("{word}: {label}");
-        self.line(label, word);
+        self.line(now, word);
         (self.emit)(Event::Trace { text: line.clone(), verb: None, ms: None });
         (self.emit)(Event::Moments { list: self.journal.view() });
         self.remember("undo or redo".into(), line);
@@ -922,11 +932,11 @@ fn page_of(verb: &str, name: String) -> Showing {
     Showing::Page(verb.split('.').next().unwrap_or_default().into(), name)
 }
 
-/// Makes one call of an undo or a redo, and notes the page it shows.
-fn replay(caps: &mut Registry, call: &Call, page: &mut Option<Showing>) -> Result<(), String> {
+/// Makes one call of an undo or a redo, notes the page it shows, and says how things stand now.
+fn replay(caps: &mut Registry, call: &Call, page: &mut Option<Showing>) -> Result<String, String> {
     let done = caps.call(&call.verb, &call.args)?;
     *page = done.shows.map(|name| page_of(&call.verb, name)).or(page.take());
-    Ok(())
+    Ok(done.summary)
 }
 
 fn task_title(caps: &mut Registry, id: &str) -> String {

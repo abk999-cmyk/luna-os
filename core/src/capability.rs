@@ -197,7 +197,10 @@ mod tests {
 
     #[test]
     fn every_verb_offered_to_the_model_has_a_strict_input() {
-        let caps = Registry::default().with(Calendar::demo()).with(Tasks::demo()).with(Mail::demo());
+        let caps = {
+            let today = crate::date::Date::parse("2027-01-12").unwrap();
+            Registry::default().with(Calendar::demo(today)).with(Tasks::demo(today)).with(Mail::demo(None))
+        };
         let tools = caps.tools();
         let tools = tools.as_array().unwrap();
         assert!(tools.len() >= 7);

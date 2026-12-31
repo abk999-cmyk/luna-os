@@ -2,6 +2,7 @@
 //! the sentence ends, a change of mind is followed, taps and undo are instant and exact,
 //! nothing is shown as true before it is, and nothing irreversible happens without a plain yes.
 
+use luna_core::date::Date;
 use luna_core::journal::MomentView;
 use luna_core::model::{Model, ModelEvent, Request, ScriptedModel, ToolResult};
 use luna_core::session::{Command, Event, Glance, Input, Session, State};
@@ -18,6 +19,13 @@ struct Rig {
 }
 
 impl Rig {
+    /// Beginning on another day, at the Mac of someone with a name.
+    fn on(today: &str, name: &str, model: impl Model + 'static) -> Rig {
+        let events: Arc<Mutex<Vec<Event>>> = Arc::default();
+        let sink = events.clone();
+        let (session, rx) = Session::demo_for(Arc::new(model), Date::parse(today).unwrap(), Some(name.into()), move |e| sink.lock().unwrap().push(e));
+        Rig { session, rx, events }
+    }
     fn with(model: impl Model + 'static) -> Rig {
         let events: Arc<Mutex<Vec<Event>>> = Arc::default();
         let sink = events.clone();
@@ -104,7 +112,7 @@ fn the_day_forms_before_the_sentence_ends_and_without_the_model() {
     assert_eq!(patches(&rig.half("What's on my")), 0, "nothing to show yet");
     assert!(patches(&rig.half("What's on my plate")) > 0, "content starts on half a sentence");
     assert_eq!(rig.prop("day.lede", "lead"), "A light day.");
-    assert_eq!(rig.prop("day.lede", "rest"), "Only one thing can’t wait: send invoice to Northwind.");
+    assert_eq!(rig.prop("day.lede", "rest"), "Only one thing can’t wait.");
     // one column, in the order the day runs: the urgent thing, then events, replies in the first real gap
     assert_eq!(rig.rows(), ["t-invoice", "ev-standup", "m-maya", "m-hollis", "ev-review", "ev-dentist", "ev-dinner"]);
 
@@ -243,7 +251,7 @@ fn looking_at_something_else_does_not_disturb_a_held_message() {
     rig.send(Command::Dismiss);
     rig.send(Command::Cancel);
     assert_eq!((rig.session.state(), rig.sent()), (State::Hold, 0), "still waiting, still unsent");
-    rig.send(Command::Answer { yes: true, id: None });
+    rig.send(Command::Answer { yes: true, number: None });
     assert_eq!(rig.sent(), 1);
 }
 
@@ -263,18 +271,18 @@ fn a_yes_meant_for_new_words_never_sends_the_old_ones() {
 #[test]
 fn an_answer_that_names_a_message_counts_only_for_that_one() {
     let mail = |to: &str| Command::Touch { verb: "mail.send".into(), args: json!({ "to": to, "subject": "Hi", "body": "Hello" }) };
-    let shown = |events: &[Event]| events.iter().rev().find_map(|e| if let Event::Hold { id, .. } = e { Some(*id) } else { None });
+    let shown = |events: &[Event]| events.iter().rev().find_map(|e| if let Event::Hold { number, .. } = e { Some(*number) } else { None });
     let mut rig = Rig::alone();
     let first = shown(&rig.send(mail("Maya"))).unwrap();
     assert_eq!(shown(&rig.send(mail("Sam"))), Some(first), "Sam's waits behind Maya's");
 
-    let yes = Command::Answer { yes: true, id: Some(first) };
+    let yes = Command::Answer { yes: true, number: Some(first) };
     let second = shown(&rig.send(yes.clone())).unwrap();
     assert_ne!(first, second);
     assert!(rig.send(yes).is_empty(), "a second press of the same button is not a yes to the next message");
-    assert!(rig.send(Command::Answer { yes: false, id: Some(first) }).is_empty());
+    assert!(rig.send(Command::Answer { yes: false, number: Some(first) }).is_empty());
     assert_eq!((rig.session.state(), rig.sent()), (State::Hold, 1));
-    rig.send(Command::Answer { yes: true, id: Some(second) });
+    rig.send(Command::Answer { yes: true, number: Some(second) });
     assert_eq!((rig.session.state(), rig.sent()), (State::Done, 2));
 }
 
@@ -415,9 +423,53 @@ fn a_real_calendar_can_be_laid_over_the_made_up_one() {
     rig.say("What's on my plate today?");
     assert_eq!(rig.prop("day", "title"), "Monday 1 March");
     assert_eq!(rig.prop("x", "title"), "Haircut");
+    assert_eq!(rig.rows(), ["x"], "nothing invented is left in a real day");
+    let tasks = traces(&rig.send(Command::Touch { verb: "tasks.list".into(), args: json!({}) }));
+    assert_eq!(tasks.last().unwrap(), "0 open tasks");
     let bad = rig.send(Command::Calendar { today: "2027-03-01".into(), events: json!([{ "id": "y" }]) });
     assert!(trouble(&bad).is_some());
     assert_eq!(rig.prop("x", "title"), "Haircut", "a calendar that cannot be read changes nothing");
+}
+
+#[test]
+fn the_made_up_week_begins_today_whatever_day_that_is() {
+    for (n, title) in ["Monday 28 December", "Tuesday 29 December", "Wednesday 30 December", "Thursday 31 December", "Friday 1 January", "Saturday 2 January", "Sunday 3 January"].iter().enumerate() {
+        let mut rig = Rig::on(&Date::parse("2026-12-28").unwrap().plus(n as i64).iso(), "Robin", ScriptedModel::new(0.0));
+        let held = rig.up_to_the_hold();
+        assert_eq!(rig.prop("day", "title"), *title);
+        assert_eq!(rig.prop("ev-dentist", "state"), "leaving", "{title}");
+        assert!(rig.rows().contains(&"t-invoice".to_string()), "{title}");
+        let (to, body) = hold(&held).unwrap();
+        assert!(to.starts_with("Brightsmile Dental") && body.contains("Friday"), "{title}: {body}");
+        assert_eq!((moments(&rig.say("Send it")).len(), rig.sent()), (2, 1), "{title}");
+    }
+}
+
+#[test]
+fn a_message_is_signed_once_and_the_model_is_not_told_the_name() {
+    struct Listening(Arc<Mutex<String>>);
+    impl Model for Listening {
+        fn run(&self, request: Request, emit: &dyn Fn(ModelEvent) -> bool, results: &Receiver<Vec<ToolResult>>) {
+            *self.0.lock().unwrap() += &format!("{}{}{}", request.context, request.utterance, request.tools);
+            ScriptedModel::new(0.0).run(request, emit, results);
+        }
+    }
+    let told = Arc::new(Mutex::new(String::new()));
+    let mut rig = Rig::on("2027-01-12", "Robin", Listening(told.clone()));
+    let first = hold(&rig.up_to_the_hold()).unwrap().1;
+    let shorter = hold(&rig.say("Make it shorter")).unwrap().1;
+    for body in [first, shorter] {
+        assert!(body.ends_with("\n\nRobin") && body.matches("Robin").count() == 1, "{body}");
+    }
+    assert!(!told.lock().unwrap().is_empty() && !told.lock().unwrap().contains("Robin"));
+}
+
+#[test]
+fn undo_says_where_the_thing_is_now() {
+    let mut rig = Rig::alone();
+    rig.say("Move the dentist to Friday");
+    let undone = glances(&rig.send(Command::Back)).pop().unwrap().0;
+    assert_eq!((undone.title.as_str(), undone.from.as_str()), ("Dentist is back on Tuesday 12 January, 14:30", "Undone"));
 }
 
 #[test]
@@ -450,9 +502,9 @@ fn luna_counts_how_often_it_needed_the_model() {
 fn the_wire_format_is_plain_json_lines() {
     let command: Command = serde_json::from_str(r#"{"c":"hear","text":"hello","done":true}"#).unwrap();
     assert_eq!(command, Command::Hear { text: "hello".into(), done: true, pointing: None });
-    let command: Command = serde_json::from_str(r#"{"c":"answer","yes":true,"id":3}"#).unwrap();
-    assert_eq!(command, Command::Answer { yes: true, id: Some(3) });
-    assert_eq!(serde_json::from_str::<Command>(r#"{"c":"answer","yes":true}"#).unwrap(), Command::Answer { yes: true, id: None });
+    let command: Command = serde_json::from_str(r#"{"c":"answer","yes":true,"number":3}"#).unwrap();
+    assert_eq!(command, Command::Answer { yes: true, number: Some(3) });
+    assert_eq!(serde_json::from_str::<Command>(r#"{"c":"answer","yes":true}"#).unwrap(), Command::Answer { yes: true, number: None });
     let patch = Patch::Put { id: "a".into(), kind: "row".into(), props: json!({ "title": "Hi" }).as_object().unwrap().clone(), parent: Some("day".into()), at: Some(0) };
     assert_eq!(serde_json::to_value(Event::Patch { patch }).unwrap(), json!({ "e": "patch", "patch": { "op": "put", "id": "a", "kind": "row", "props": { "title": "Hi" }, "in": "day", "at": 0 } }));
     assert_eq!(serde_json::to_value(Event::Undrafted).unwrap(), json!({ "e": "undrafted" }));

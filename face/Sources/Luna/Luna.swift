@@ -26,6 +26,9 @@ struct Row: Identifiable, Equatable {
     private(set) var say: String?
     private(set) var trouble: String?
     private(set) var draft: String?
+    /// Which message is waiting, and since when.
+    @ObservationIgnored private var number: Int?
+    @ObservationIgnored private var shown = ContinuousClock.now
     private(set) var hold: Hold?
     private(set) var moments: [Moment] = []
     /// What was done is on show only while it is news. After that, old business stays out of the way.
@@ -73,7 +76,6 @@ struct Row: Identifiable, Equatable {
         switch event.e {
         case "state":
             state = State(rawValue: event.state ?? "") ?? .idle
-            if state != .working { draft = nil } // the writing stopped, finished or not
             if state == .done || state == .hold {
                 timing.finished()
                 if let tone { onTone(tone) }
@@ -94,8 +96,10 @@ struct Row: Identifiable, Equatable {
         case "draft": draft = event.text
         case "hold":
             if event.hold != hold { tone = .needsYes }
-            (hold, draft) = (event.hold, nil)
+            if event.number != number { shown = .now }
+            (hold, draft, number) = (event.hold, nil, event.number)
         case "held": (hold, draft) = (nil, nil)
+        case "undrafted": draft = nil // on a page now, or never to be finished
         case "moments":
             if event.list != moments { tone = .done; recall() }
             moments = event.list ?? []
@@ -132,8 +136,6 @@ struct Row: Identifiable, Equatable {
             if [day?.id, page?.id].contains(p.id) { (day, page, lede, rows) = (nil, nil, nil, []) } else { rows.removeAll { $0.id == p.id } }
         default: break
         }
-        // the finished words take the place of the ones being written
-        if p.props?["text"] != nil { draft = nil }
     }
 
     /* what the person does */
@@ -158,7 +160,12 @@ struct Row: Identifiable, Equatable {
     func complain(_ text: String) { typing = nil; (trouble, glance) = (text, nil); state = hold == nil ? .idle : .hold; stir() }
     /// Says something the person has to act on. It stays until they do, unless they know it already.
     func instruct(_ text: String, stays: Bool = true) { clearLines(); say = text; self.stays = stays; stir() }
-    func answer(_ yes: Bool) { send(["c": "answer", "yes": yes]) }
+    /// Answers the message on show and no other. One that has only just appeared was not read yet,
+    /// so the second press of a double click does not send it.
+    func answer(_ yes: Bool) {
+        guard let number, !yes || shown.duration(to: .now) > .milliseconds(600) else { return }
+        send(["c": "answer", "yes": yes, "number": number])
+    }
     func tick(_ row: Row) { send(["c": "touch", "verb": "tasks.set_done", "args": ["id": row.id, "done": !row.flag("done")]]) }
     func back() { clearLines(); send(["c": "back"]) }
     func forward() { clearLines(); send(["c": "forward"]) }

@@ -123,11 +123,11 @@ impl Entry {
 }
 
 impl Calendar {
-    /// The made-up week every prototype and test uses.
-    pub fn demo() -> Calendar {
-        let e = |id: &str, day: &str, time: &str, minutes: u32, title: &str, place: &str, with: Option<&str>| Entry {
+    /// The made-up week, beginning today.
+    pub fn demo(today: Date) -> Calendar {
+        let e = |id: &str, day: i64, time: &str, minutes: u32, title: &str, place: &str, with: Option<&str>| Entry {
             id: id.into(),
-            day: format!("2027-01-{day}"),
+            day: today.plus(day).iso(),
             time: time.into(),
             minutes,
             title: title.into(),
@@ -137,15 +137,15 @@ impl Calendar {
         };
         Calendar {
             entries: vec![
-                e("ev-standup", "12", "09:30", 15, "Standup", "15 minutes", None),
-                e("ev-review", "12", "11:00", 60, "Design review with Maya", "Studio B", Some("Maya Chen")),
-                e("ev-dentist", "12", "14:30", 45, "Dentist", "Dr. Okafor, Brightsmile", Some("Brightsmile Dental")),
-                e("ev-dinner", "12", "18:30", 120, "Dinner with Sam", "Lupa", Some("Sam Reyes")),
-                e("ev-gym", "13", "07:00", 60, "Gym", "Eastside", None),
-                e("ev-walk", "14", "10:00", 60, "Walkthrough with Maya", "Studio B", Some("Maya Chen")),
-                e("ev-call", "14", "15:00", 30, "Call with Northwind", "Phone", Some("Northwind")),
-                e("ev-sync", "15", "09:00", 60, "Weekly sync", "Studio A", None),
-                e("ev-lunch", "15", "12:30", 60, "Lunch with Dev", "Marrow", Some("Dev Anand")),
+                e("ev-standup", 0, "09:30", 15, "Standup", "15 minutes", None),
+                e("ev-review", 0, "11:00", 60, "Design review with Maya", "Studio B", Some("Maya Chen")),
+                e("ev-dentist", 0, "14:30", 45, "Dentist", "Dr. Okafor, Brightsmile", Some("Brightsmile Dental")),
+                e("ev-dinner", 0, "18:30", 120, "Dinner with Sam", "Lupa", Some("Sam Reyes")),
+                e("ev-gym", 1, "07:00", 60, "Gym", "Eastside", None),
+                e("ev-walk", 2, "10:00", 60, "Walkthrough with Maya", "Studio B", Some("Maya Chen")),
+                e("ev-call", 2, "15:00", 30, "Call with Northwind", "Phone", Some("Northwind")),
+                e("ev-sync", 3, "09:00", 60, "Weekly sync", "Studio A", None),
+                e("ev-lunch", 3, "12:30", 60, "Lunch with Dev", "Marrow", Some("Dev Anand")),
             ],
         }
     }
@@ -271,7 +271,8 @@ impl Capability for Calendar {
                 let a: Restore = input(args)?;
                 let entry = self.entry(&a.id)?;
                 (entry.day, entry.time, entry.asking) = (a.day, a.time, a.asking);
-                Ok(Outcome::new(format!("{} is back on {} {}", entry.title, label(&entry.day)?, entry.time), json!(entry)))
+                let day = Date::parse(&entry.day).ok_or("That is not a date.")?;
+                Ok(Outcome::new(format!("{} is back on {}, {}", entry.title, day.long(), entry.time), json!(entry)))
             }
             // Which moves a message asks about: those waiting on whoever it went to, if it names
             // where they would land. A message to them about something else asks nothing.

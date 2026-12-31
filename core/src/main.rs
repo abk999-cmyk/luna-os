@@ -4,6 +4,7 @@
 //! waiting time taken out.
 
 use luna_core::claude::{Claude, spent};
+use luna_core::date::Date;
 use luna_core::model::{Model, ScriptedModel};
 use luna_core::session::{Command, Event, Input, Session};
 use serde_json::json;
@@ -36,6 +37,14 @@ fn model() -> Arc<dyn Model> {
     Arc::new(ScriptedModel::new(pace))
 }
 
+/// The day the face says it is, which is when the made-up week begins, and who is at the Mac.
+/// Without them (tests, recordings, a terminal) the week and the messages are always the same.
+fn setting() -> (Date, Option<String>) {
+    let said = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
+    let today = said("LUNA_TODAY").and_then(|day| Date::parse(&day)).or_else(|| Date::parse("2027-01-12"));
+    (today.expect("a valid date"), said("LUNA_NAME"))
+}
+
 fn serve() {
     let started = Instant::now();
     // Events go to a writer of their own, so a face that reads slowly can never stall the core.
@@ -48,7 +57,8 @@ fn serve() {
             }
         }
     });
-    let (mut session, rx) = Session::demo(model(), move |event| {
+    let (today, name) = setting();
+    let (mut session, rx) = Session::demo_for(model(), today, name, move |event| {
         let mut line = serde_json::to_value(&event).expect("events are plain data");
         line["us"] = json!(started.elapsed().as_micros() as u64);
         let _ = lines.send(line.to_string());
@@ -90,7 +100,8 @@ fn ask(sentences: &[String]) {
     let before = spent();
     let started: Arc<Mutex<Instant>> = Arc::new(Mutex::new(Instant::now()));
     let clock = started.clone();
-    let (mut session, rx) = Session::demo(claude, move |event| {
+    let (today, name) = setting();
+    let (mut session, rx) = Session::demo_for(claude, today, name, move |event| {
         let ms = clock.lock().unwrap().elapsed().as_secs_f64() * 1000.0;
         println!("{ms:8.0} ms  {}", serde_json::to_string(&event).unwrap_or_default().chars().take(400).collect::<String>());
     });
@@ -148,7 +159,7 @@ fn bench() {
         let t = Instant::now();
         session.handle(hear("Move the dentist to Friday and tell them", true));
         session.settle(&rx);
-        session.handle(Input::Command(Command::Answer { yes: true, id: None }));
+        session.handle(Input::Command(Command::Answer { yes: true, number: None }));
         session.settle(&rx);
         turn.push(t.elapsed());
     }

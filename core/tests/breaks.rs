@@ -190,7 +190,7 @@ fn nothing_but_a_plain_yes_sends() {
 fn a_yes_never_reaches_words_that_are_being_replaced() {
     let answers = || vec![vec![message("Brightsmile Dental", "Friday?"), ModelEvent::Round]];
     // before the new words arrive, a yes by touch, by voice, or half spoken sends nothing
-    for yes in [vec![Command::Answer { yes: true, id: None }], vec![hear("Send it", true, None)], vec![hear("Send", false, None), hear("Send it", true, None)], vec![Command::Listen, hear("Send it", true, None)]] {
+    for yes in [vec![Command::Answer { yes: true, number: None }], vec![hear("Send it", true, None)], vec![hear("Send", false, None), hear("Send it", true, None)], vec![Command::Listen, hear("Send it", true, None)]] {
         let mut rig = Rig::scripted(answers());
         rig.up_to_the_hold();
         rig.put(Input::Command(hear("Make it shorter", true, None)));
@@ -223,12 +223,12 @@ fn two_messages_need_two_answers() {
 
 #[test]
 fn a_yes_with_nothing_waiting_sends_nothing() {
-    for away in [Command::Back, Command::Answer { yes: false, id: None }, Command::Calendar { today: "2027-01-12".into(), events: json!([]) }] {
+    for away in [Command::Back, Command::Answer { yes: false, number: None }, Command::Calendar { today: "2027-01-12".into(), events: json!([]) }] {
         let mut rig = Rig::quiet();
         rig.up_to_the_hold();
         rig.send(away.clone());
         rig.say("Send it");
-        rig.send(Command::Answer { yes: true, id: None });
+        rig.send(Command::Answer { yes: true, number: None });
         assert_eq!(rig.sent(), 0, "{away:?}");
     }
 }
@@ -416,8 +416,8 @@ fn walk(seed: u64, steps: usize) {
             5 | 6 => [Command::Back, hear("Undo that", true, None)][dice.roll(2)].clone(),
             7 => Command::Forward,
             8 => Command::Touch { verb: "mail.send".into(), args: json!({ "to": dice.pick(&["Maya", "Brightsmile Dental", "Sam"]), "subject": "Hello", "body": "Hello" }) },
-            9 => [Command::Answer { yes: true, id: None }, hear("Yes, send it", true, None)][dice.roll(2)].clone(),
-            10 => [Command::Answer { yes: false, id: None }, hear("Make it shorter", true, None)][dice.roll(2)].clone(),
+            9 => [Command::Answer { yes: true, number: None }, hear("Yes, send it", true, None)][dice.roll(2)].clone(),
+            10 => [Command::Answer { yes: false, number: None }, hear("Make it shorter", true, None)][dice.roll(2)].clone(),
             11 => hear(dice.pick(&DAYS), true, None),
             12 => Command::Dismiss,
             _ => hear(dice.pick(&["Move the dentist to Friday and tell them", "What's on tomorrow", "Undo that", "What about the gym this afternoon"]), false, None),
@@ -638,7 +638,7 @@ fn redo_remembers_who_was_asked() {
     rig.say("Send it");
     let asked = rig.prop("ev-dentist", "meta");
     rig.send(Command::Back);
-    rig.send(Command::Answer { yes: false, id: None }); // no correction goes
+    rig.send(Command::Answer { yes: false, number: None }); // no correction goes
     rig.send(Command::Forward);
     assert_eq!(rig.prop("ev-dentist", "meta"), asked);
 }
@@ -741,7 +741,7 @@ fn a_cancelled_sentence_leaves_it_alone() {
 fn an_answer_to_nothing_does_not_strand_luna() {
     let mut rig = Rig::scripted(vec![vec![words("Nothing else today.")]]);
     rig.put(Input::Command(hear("Is there anything else", true, None)));
-    rig.put(Input::Command(Command::Answer { yes: true, id: None }));
+    rig.put(Input::Command(Command::Answer { yes: true, number: None }));
     rig.stragglers();
     assert_ne!(rig.session.state(), State::Working, "nothing is running any more");
 }

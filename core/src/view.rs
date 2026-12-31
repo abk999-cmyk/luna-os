@@ -91,7 +91,7 @@ pub fn day(day: Date, today: Date, caps: &mut Registry) -> Tree {
     let urgent: Vec<&str> = due.iter().filter(|t| t["done"] != true).map(|t| text(t, "title")).collect();
     let rest = match urgent.as_slice() {
         [] => "Nothing is pressing.".to_string(),
-        [one] => format!("Only one thing can’t wait: {}.", lower_first(one)),
+        [_] => "Only one thing can’t wait.".to_string(), // it is the first row, right below
         many => format!("{} things can’t wait.", many.len()),
     };
     Tree::new(DAY, "day").prop("title", day.long()).kid(Tree::new("day.lede", "lede").prop("lead", lead).prop("rest", rest)).kid(Tree::new("day.rows", "rows").kids(rows))
@@ -100,9 +100,4 @@ pub fn day(day: Date, today: Date, caps: &mut Registry) -> Tree {
 fn minutes(event: &Value) -> u64 {
     let (h, m) = text(event, "time").split_once(':').unwrap_or(("0", "0"));
     h.parse::<u64>().unwrap_or(0) * 60 + m.parse::<u64>().unwrap_or(0)
-}
-
-fn lower_first(s: &str) -> String {
-    let mut chars = s.chars();
-    chars.next().map_or_else(String::new, |c| c.to_lowercase().chain(chars).collect())
 }

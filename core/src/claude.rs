@@ -113,7 +113,7 @@ fn key() -> Result<String, String> {
     if let Ok(key) = std::env::var("ANTHROPIC_API_KEY") {
         return Ok(key);
     }
-    let file = std::fs::read_to_string(home().join(".env")).map_err(|_| "There is no model key yet.".to_string())?;
+    let file = std::fs::read_to_string(home().join(".env")).map_err(|_| "There is no key for live answers yet.".to_string())?;
     file.lines().find_map(|line| line.strip_prefix("ANTHROPIC_API_KEY=")).map(|k| k.trim().to_string()).ok_or_else(|| "The .env file has no ANTHROPIC_API_KEY line.".to_string())
 }
 
@@ -151,7 +151,7 @@ impl Claude {
 
     async fn turn(&self, request: &Request, emit: &dyn Fn(ModelEvent) -> bool, results: &Receiver<Vec<ToolResult>>) -> Result<(), String> {
         if total(&self.ledger).usd >= self.limit {
-            return Err(format!("I have reached the ${:.0} spending limit for live answers, so I have stopped asking the model.", self.limit));
+            return Err(format!("I have reached the ${:.0} spending limit for live answers, so I have stopped there.", self.limit));
         }
         let tools = request.tools.as_array().into_iter().flatten().map(|tool| {
             let schema = ToolInputSchema::try_from(tool["input_schema"].clone()).map_err(|e| e.to_string())?;
@@ -265,13 +265,13 @@ fn last_words(reply: &Message) -> String {
 /// An API failure in words a person can act on, with no request details.
 fn plain(text: &str) -> String {
     if text.contains("credit balance") {
-        "The model account has run out of credit, so I cannot think right now. Everything already on screen still works.".into()
+        "The account I think with has run out of credit. Everything already on screen still works.".into()
     } else if text.contains("401") || text.contains("authentication") {
-        "The model key was not accepted.".into()
+        "The key for live answers was not accepted.".into()
     } else if text.contains("429") || text.contains("529") || text.contains("overloaded") {
-        "The model is busy. Try again in a moment.".into()
+        "Too many people are asking at once. Try again in a moment.".into()
     } else {
-        format!("I could not reach the model ({}).", text.chars().take(140).collect::<String>())
+        format!("I could not get an answer ({}).", text.chars().take(140).collect::<String>())
     }
 }
 
@@ -350,7 +350,7 @@ mod tests {
         }
         let ledger = std::env::temp_dir().join(format!("luna-{}-{name}.jsonl", std::process::id()));
         let claude = Claude::with(mock.client(), ledger.clone()).unwrap();
-        let request = Request { utterance: "how long is the train from Lisbon to Porto?".into(), context: String::new(), tools: Registry::default().with(Tasks::demo()).with(Web::demo()).tools() };
+        let request = Request { utterance: "how long is the train from Lisbon to Porto?".into(), context: String::new(), tools: Registry::default().with(Tasks::demo(crate::date::Date::parse("2027-01-12").unwrap())).with(Web::demo()).tools() };
 
         let (send, results) = std::sync::mpsc::channel();
         let (events, batch) = (RefCell::new(Vec::new()), RefCell::new(Vec::new()));
