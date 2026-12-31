@@ -146,13 +146,15 @@ import Speech
     }
 
     private func stopMicrophone() {
-        playing?.cancel()
+        level = 0
+        // Even asking the engine about its microphone makes macOS ask the person for
+        // permission, so it is left alone unless it was opened.
+        guard recording == nil else { playing?.cancel(); return }
         nonisolated(unsafe) let engine = engine
         audio.async {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
         }
-        level = 0
     }
 
     private nonisolated static func loudness(_ buffer: AVAudioPCMBuffer) -> Float {
