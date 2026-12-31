@@ -24,7 +24,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// What the face sends.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -128,6 +128,9 @@ struct Held {
     corrects: Option<u64>,
 }
 
+/// Goes back to the model with the result of anything it put on the screen.
+const ON_SCREEN: &str = "The person can already see this. If nothing they asked for is left to do, end now without writing a word.";
+
 /// What Luna has made of the sentence being spoken. All of it is dropped if the sentence is.
 #[derive(Default)]
 struct Sentence {
@@ -183,8 +186,8 @@ pub struct Session {
     overtaken: bool,
     /// How many messages the model has written in this turn.
     written: usize,
-    /// The face is showing a `Draft`.
-    drafting: bool,
+    /// The `Draft` the face is showing.
+    draft: Option<String>,
 }
 
 impl Session {
@@ -221,7 +224,7 @@ impl Session {
             held: 0,
             overtaken: false,
             written: 0,
-            drafting: false,
+            draft: None,
         };
         (session, rx)
     }
@@ -241,8 +244,29 @@ impl Session {
         self.decisions.tally
     }
 
+    /// Has the model ready before the first sentence, and again twice a day for as long as Luna
+    /// stays open. The clock on the wall is read, because a Mac that sleeps stops the other one.
+    fn keep_prepared(&self) {
+        let (model, tools) = (self.model.clone(), self.caps.tools());
+        std::thread::spawn(move || {
+            loop {
+                let last = SystemTime::now();
+                model.prepare(&tools);
+                while last.elapsed().is_ok_and(|gone| gone < Duration::from_secs(12 * 3600)) {
+                    std::thread::sleep(Duration::from_secs(300));
+                }
+            }
+        });
+    }
+
+    /// The same, once, for a caller that waits for it.
+    pub fn prepare(&self) {
+        self.model.prepare(&self.caps.tools());
+    }
+
     /// Runs until the face says quit or goes away.
     pub fn run(&mut self, rx: Receiver<Input>) {
+        self.keep_prepared();
         (self.emit)(Event::Ready);
         while let Ok(input) = rx.recv() {
             if matches!(input, Input::Command(Command::Quit)) {
@@ -573,8 +597,10 @@ impl Session {
             ModelEvent::Failed(text) => (self.emit)(Event::Trouble { text }),
             ModelEvent::Writing { verb, json } => {
                 if let Some(text) = self.caps.verb(&verb).and_then(|v| v.streams).and_then(|field| so_far(&json, field)) {
-                    self.drafting = true;
-                    (self.emit)(Event::Draft { text });
+                    if self.draft.as_ref() != Some(&text) {
+                        (self.emit)(Event::Draft { text: text.clone() });
+                    }
+                    self.draft = Some(text);
                 }
             }
             ModelEvent::Call { id, verb, args } => {
@@ -584,6 +610,7 @@ impl Session {
                 } else {
                     let outcome = if offered.is_some() { self.exec(&verb, &args) } else { Err(format!("There is no verb called {verb}.")) };
                     self.batch.push(match outcome {
+                        Ok((content, _)) if offered == Some(Kind::Change) || verb == "web.show" => ToolResult { id, ok: true, content: json!({ "result": content, "note": ON_SCREEN }) },
                         Ok((content, _)) => ToolResult { id, ok: true, content },
                         Err(why) => ToolResult { id, ok: false, content: Value::String(why) },
                     });
@@ -724,7 +751,7 @@ impl Session {
         let shown = self.holds.front().and_then(|held| Some((held.number, self.caps.preview(&held.call.verb, &held.call.args)?)));
         if let Some((number, hold)) = shown {
             (self.emit)(Event::Hold { number, hold, more: self.holds.len() - 1 });
-            self.drafting = false;
+            self.draft = None;
         }
     }
 
@@ -793,15 +820,15 @@ impl Session {
 
     fn back(&mut self) {
         self.cut();
-        let (mut page, mut how) = (None, String::new());
-        let pulled = self.journal.back(|call| replay(&mut self.caps, call, &mut page).map(|now| how = now));
+        let (mut page, mut now) = (None, None);
+        let pulled = self.journal.back(|call| replay(&mut self.caps, call, &mut page).map(|said| now = said));
         self.replayed(page);
         if let Some(Err(why)) = pulled {
             return self.not_replayed(why);
         }
         self.drop_holds(|held| held.corrects.is_none()); // a message about a change that is going away goes with it
         let Some(Ok(pulled)) = pulled else { return self.rest(State::Idle) };
-        self.told("Undone", pulled.label, how);
+        self.told("Undone", pulled.label.clone(), now.unwrap_or(pulled.label));
         // Something already sent cannot be pulled back, so offer to put it right.
         for sent in pulled.out_of_date {
             if let Some(args) = self.caps.correction(&sent.verb, &sent.args) {
@@ -872,7 +899,7 @@ impl Session {
     }
 
     fn undraft(&mut self) {
-        if std::mem::take(&mut self.drafting) {
+        if self.draft.take().is_some() {
             (self.emit)(Event::Undrafted);
         }
     }
@@ -932,11 +959,13 @@ fn page_of(verb: &str, name: String) -> Showing {
     Showing::Page(verb.split('.').next().unwrap_or_default().into(), name)
 }
 
-/// Makes one call of an undo or a redo, notes the page it shows, and says how things stand now.
-fn replay(caps: &mut Registry, call: &Call, page: &mut Option<Showing>) -> Result<String, String> {
+/// Makes one call of an undo or a redo and notes the page it shows. Returns how things stand
+/// now, if the verb was made for undo and so says it; any other says what it did, which reads
+/// backwards beside the word "Undone".
+fn replay(caps: &mut Registry, call: &Call, page: &mut Option<Showing>) -> Result<Option<String>, String> {
     let done = caps.call(&call.verb, &call.args)?;
     *page = done.shows.map(|name| page_of(&call.verb, name)).or(page.take());
-    Ok(done.summary)
+    Ok(caps.verb(&call.verb).filter(|v| v.hidden).map(|_| done.summary))
 }
 
 fn task_title(caps: &mut Registry, id: &str) -> String {

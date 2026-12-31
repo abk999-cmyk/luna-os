@@ -105,6 +105,9 @@ fn ask(sentences: &[String]) {
         let ms = clock.lock().unwrap().elapsed().as_secs_f64() * 1000.0;
         println!("{ms:8.0} ms  {}", serde_json::to_string(&event).unwrap_or_default().chars().take(400).collect::<String>());
     });
+    let t = Instant::now();
+    session.prepare();
+    println!("--- ready after {} ms", t.elapsed().as_millis());
     session.handle(Input::Command(Command::Listen));
     std::thread::sleep(Duration::from_millis(1200)); // about as long as it takes to say something
     for sentence in sentences {

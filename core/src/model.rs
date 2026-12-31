@@ -39,6 +39,10 @@ pub struct ToolResult {
 }
 
 pub trait Model: Send + Sync {
+    /// Does ahead of time whatever makes the first request with these tools slow. Takes a
+    /// while, so call it on a thread of its own.
+    fn prepare(&self, _tools: &Value) {}
+
     /// The person has started to speak; get ready to answer quickly.
     fn warm(&self) {}
 

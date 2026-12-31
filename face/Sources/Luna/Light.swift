@@ -95,7 +95,13 @@ import MetalKit
         onNextFrame = nil
         drawable.addPresentedHandler { [weak self] shown in
             let at = shown.presentedTime
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.frames.add(at); tell?(at) } }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    // zero means macOS never showed this frame, so the next one tells
+                    if at > 0 { self.frames.add(at); tell?(at) } else if self.onNextFrame == nil { self.onNextFrame = tell }
+                }
+            }
         }
         buffer.present(drawable)
         buffer.commit()

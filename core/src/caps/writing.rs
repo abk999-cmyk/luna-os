@@ -123,7 +123,8 @@ impl Capability for Writing {
                 filled("text", &a.text)?;
                 let piece = self.piece(&a.id)?;
                 let was = std::mem::replace(&mut piece.text, a.text);
-                Ok(Outcome::new(format!("Changed “{}”", piece.title), json!({ "id": piece.id })).undo("writing.restore", json!({ "id": piece.id, "text": was })).shows(&piece.id))
+                let summary = if verb == "change" { format!("Changed “{}”", piece.title) } else { format!("“{}” is as it was", piece.title) };
+                Ok(Outcome::new(summary, json!({ "id": piece.id })).undo("writing.restore", json!({ "id": piece.id, "text": was })).shows(&piece.id))
             }
             "list" => {
                 let _: Nothing = input(args)?;

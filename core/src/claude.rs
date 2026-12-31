@@ -149,25 +149,26 @@ impl Claude {
         }
     }
 
+    /// Everything about a request that is always the same, and what was said.
+    fn params(&self, tools: &serde_json::Value, said: String, most: i64) -> Result<MessageCreateParams, String> {
+        let mut params = MessageCreateParams::new(self.model.as_str(), [MessageParam::user(said)], most)
+            .system([TextBlockParam::new(SYSTEM).cache_control(CacheControl::ephemeral())])
+            .thinking(ThinkingConfigDisabled::new())
+            .output_config(OutputConfig::new().effort(EffortLevel::Low));
+        for tool in tools.as_array().into_iter().flatten() {
+            let schema = ToolInputSchema::try_from(tool["input_schema"].clone()).map_err(|e| e.to_string())?;
+            params = params.add_tool(Tool::new(tool["name"].as_str().unwrap_or_default(), schema).description(tool["description"].as_str().unwrap_or_default().to_string()).strict(true).eager_input_streaming(true));
+        }
+        // The plain search. Later versions filter results by running code first, which is slower
+        // and only pays off across many searches.
+        Ok(params.add_tool(WebSearchTool20250305::new().max_uses(MOST_SEARCHES)))
+    }
+
     async fn turn(&self, request: &Request, emit: &dyn Fn(ModelEvent) -> bool, results: &Receiver<Vec<ToolResult>>) -> Result<(), String> {
         if total(&self.ledger).usd >= self.limit {
             return Err(format!("I have reached the ${:.0} spending limit for live answers, so I have stopped there.", self.limit));
         }
-        let tools = request.tools.as_array().into_iter().flatten().map(|tool| {
-            let schema = ToolInputSchema::try_from(tool["input_schema"].clone()).map_err(|e| e.to_string())?;
-            Ok(Tool::new(tool["name"].as_str().unwrap_or_default(), schema).description(tool["description"].as_str().unwrap_or_default().to_string()).strict(true).eager_input_streaming(true))
-        });
-        let said = format!("{}\nThey said: {}", request.context, request.utterance);
-        let mut params = MessageCreateParams::new(self.model.as_str(), [MessageParam::user(said)], 1024)
-            .system([TextBlockParam::new(SYSTEM).cache_control(CacheControl::ephemeral())])
-            .thinking(ThinkingConfigDisabled::new())
-            .output_config(OutputConfig::new().effort(EffortLevel::Low));
-        for tool in tools {
-            params = params.add_tool(tool.map_err(|e: String| e)?);
-        }
-        // The plain search. Later versions filter results by running code first, which is slower
-        // and only pays off across many searches.
-        params = params.add_tool(WebSearchTool20250305::new().max_uses(MOST_SEARCHES));
+        let mut params = self.params(&request.tools, format!("{}\nThey said: {}", request.context, request.utterance), 1024)?;
         let mut found: Vec<String> = Vec::new();
 
         for _round in 0..MOST_ROUNDS {
@@ -276,6 +277,19 @@ fn plain(text: &str) -> String {
 }
 
 impl Model for Claude {
+    /// Anthropic takes several seconds to get a set of strict tools ready the first time it sees
+    /// it, and then keeps it for a day. One word costs well under a tenth of a cent.
+    fn prepare(&self, tools: &serde_json::Value) {
+        if total(&self.ledger).usd >= self.limit {
+            return;
+        }
+        if let Ok(params) = self.params(tools, "Hello.".into(), 1) {
+            if let Ok(reply) = self.runtime.block_on(async { self.client.messages().create(&params).await }) {
+                self.count(&reply.usage, 0);
+            }
+        }
+    }
+
     /// Opens the connection ahead of time, with a request that is free.
     fn warm(&self) {
         let client = self.client.clone();
