@@ -6,8 +6,10 @@ description = "Luna's headless core: capabilities, the Stage, the undo journal a
 publish = false
 
 [dependencies]
+anthropic = "0.5.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = { version = "1.55.1", features = ["rt", "macros"] }
 
 [profile.release]
 lto = true

@@ -55,14 +55,15 @@ impl View for Today {
         let week: Vec<Value> = (0..5)
             .map(|i| {
                 let day = self.day.monday().plus(i);
-                let marks: Vec<Value> = read(caps, "calendar.list", json!({ "day": day.iso() })).iter().map(|e| e["id"].clone()).collect();
+                let marks: Vec<Value> = read(caps, "calendar.list", json!({ "day": day.iso() })).iter().map(|e| json!({ "id": e["id"], "state": e["state"] })).collect();
                 json!({ "d": day.day_short(), "n": day.day_of_month(), "today": day == self.day, "marks": marks })
             })
             .collect();
 
         let open: Vec<&Value> = tasks.iter().filter(|t| t["done"] != true).collect();
         let due: Vec<&str> = open.iter().filter(|t| t["due"] == today.as_str()).map(|t| text(t, "title")).collect();
-        let lead = match events.len() {
+        let settled = events.iter().filter(|e| e["state"] != "leaving").count();
+        let lead = match settled {
             0 => "A clear day.",
             1..=4 => "A light day.",
             _ => "A full day.",
@@ -72,13 +73,20 @@ impl View for Today {
             [one] => format!("one deadline: {one}"),
             many => count(many.len(), "deadline", "deadlines"),
         };
-        let rest = format!("{} on the calendar, {} owed, and {deadline}.", capital(&count(events.len(), "thing", "things")), count(mail.len(), "reply", "replies"));
+        let rest = format!("{} on the calendar, {} owed, and {deadline}.", capital(&count(settled, "thing", "things")), count(mail.len(), "reply", "replies"));
 
         Tree::new("today", "object")
             .prop("kicker", self.day.long())
             .kid(Tree::new("today.lede", "lede").prop("lead", lead).prop("rest", rest))
             .kid(Tree::new("today.week", "week").prop("days", week))
-            .kid(Tree::new("today.calendar", "section").prop("label", "Calendar").kids(events.iter().map(|e| Tree::new(text(e, "id"), "event").prop("time", text(e, "time")).prop("title", text(e, "title")).prop("meta", text(e, "place")))))
+            .kid(Tree::new("today.calendar", "section").prop("label", "Calendar").kids(events.iter().map(|e| {
+                let row = Tree::new(text(e, "id"), "event").prop("time", text(e, "time")).prop("title", text(e, "title")).prop("state", text(e, "state"));
+                match (text(e, "state"), Date::parse(text(e, "to_day"))) {
+                    // still here, but asking to move: say so instead of pretending it is settled
+                    ("leaving", Some(to)) => row.prop("meta", format!("Asking {} for {} {}", text(&e["asking"], "who"), to.short(), text(e, "to_time"))),
+                    _ => row.prop("meta", text(e, "place")),
+                }
+            })))
             .kid(Tree::new("today.tasks", "section").prop("label", "To do").kids(tasks.iter().map(|t| {
                 let row = Tree::new(text(t, "id"), "task").prop("title", text(t, "title")).prop("done", t["done"] == true);
                 if t["due"] == today.as_str() { row.prop("meta", "due today") } else { row }

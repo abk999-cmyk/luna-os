@@ -1,4 +1,7 @@
 //! Calendar: made-up events held in memory. Nothing here touches a real account.
+//!
+//! A move that needs someone else to agree is not shown as settled: the event is marked
+//! as asking, and its old slot stays visible until the answer comes.
 
 use crate::capability::{Capability, Kind, Outcome, Verb, input};
 use crate::date::Date;
@@ -13,6 +16,16 @@ struct Entry {
     minutes: u32,
     title: String,
     place: String,
+    /// Set while a move is waiting on someone else.
+    asking: Option<Asking>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Asking {
+    who: String,
+    was_day: String,
+    was_time: String,
 }
 
 pub struct Calendar {
@@ -33,7 +46,6 @@ struct Find {
 #[serde(deny_unknown_fields)]
 struct Free {
     day: String,
-    #[serde(default = "an_hour")]
     minutes: u32,
 }
 #[derive(Deserialize)]
@@ -42,10 +54,15 @@ struct Move {
     id: String,
     day: String,
     time: String,
+    awaiting: Option<String>,
 }
-
-fn an_hour() -> u32 {
-    60
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Restore {
+    id: String,
+    day: String,
+    time: String,
+    asking: Option<Asking>,
 }
 
 /// "14:30" as minutes into the day.
@@ -70,6 +87,7 @@ impl Calendar {
             minutes,
             title: title.into(),
             place: place.into(),
+            asking: None,
         };
         Calendar {
             entries: vec![
@@ -86,10 +104,25 @@ impl Calendar {
         }
     }
 
-    fn on(&self, day: &str) -> Vec<&Entry> {
-        let mut found: Vec<&Entry> = self.entries.iter().filter(|e| e.day == day).collect();
-        found.sort_by(|a, b| a.time.cmp(&b.time));
-        found
+    /// A day as it should be shown: what is on it, plus anything that is asking to leave it.
+    /// Each item says which: "set", "asking" (hoping to land here) or "leaving" (still here until agreed).
+    fn on(&self, day: &str) -> Vec<Value> {
+        let mut found: Vec<(String, Value)> = Vec::new();
+        for e in &self.entries {
+            let mut item = json!(e);
+            if e.day == day {
+                item["state"] = json!(if e.asking.is_some() { "asking" } else { "set" });
+                found.push((e.time.clone(), item));
+            } else if let Some(asking) = e.asking.as_ref().filter(|a| a.was_day == day) {
+                item["state"] = json!("leaving");
+                item["to_day"] = json!(e.day);
+                item["to_time"] = json!(e.time);
+                item["time"] = json!(asking.was_time);
+                found.push((asking.was_time.clone(), item));
+            }
+        }
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found.into_iter().map(|(_, item)| item).collect()
     }
 }
 
@@ -100,12 +133,23 @@ impl Capability for Calendar {
 
     fn verbs(&self) -> Vec<Verb> {
         let day = json!({ "type": "string", "description": "A date as YYYY-MM-DD." });
-        let object = |props: Value, required: Value| json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false });
+        let text = json!({ "type": "string" });
+        let object = |props: Value| {
+            let required: Vec<String> = props.as_object().map(|p| p.keys().cloned().collect()).unwrap_or_default();
+            json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
+        };
         vec![
-            Verb { name: "list", does: "List the events on one day, earliest first.", doing: "Reading your calendar", kind: Kind::Read, input: object(json!({ "day": day }), json!(["day"])) },
-            Verb { name: "find", does: "Find events whose title contains the words given.", doing: "Looking for it in your calendar", kind: Kind::Read, input: object(json!({ "query": { "type": "string" } }), json!(["query"])) },
-            Verb { name: "free", does: "Find the first free slot of the given length on a day, between 09:00 and 17:00.", doing: "Checking for a free slot", kind: Kind::Read, input: object(json!({ "day": day, "minutes": { "type": "integer", "description": "Length of the slot. 60 if left out." } }), json!(["day"])) },
-            Verb { name: "move", does: "Move one event to a new day and time. Call find first to get its id.", doing: "Moving it", kind: Kind::Change, input: object(json!({ "id": { "type": "string" }, "day": day, "time": { "type": "string", "description": "24-hour time as HH:MM." } }), json!(["id", "day", "time"])) },
+            Verb::new("list", Kind::Read, "Reading your calendar", "List what is on one day, earliest first. Each item has a state: set, asking (a move waiting on someone) or leaving.", object(json!({ "day": day }))),
+            Verb::new("find", Kind::Read, "Looking for it in your calendar", "Find events whose title contains the words given.", object(json!({ "query": text }))),
+            Verb::new("free", Kind::Read, "Checking for a free slot", "Find the first free slot of the given length on a day, between 09:00 and 17:00. Free means the person is free; it says nothing about anyone else.", object(json!({ "day": day, "minutes": { "type": "integer", "description": "Length of the slot in minutes. Use 60 if unsure." } }))),
+            Verb::new(
+                "move",
+                Kind::Change,
+                "Moving it",
+                "Move one event to a new day and time. Call find first to get its id. If the move needs someone else to agree (a clinic, a colleague), name them in awaiting: the event is then shown as asking, not as settled. Otherwise pass null.",
+                object(json!({ "id": text, "day": day, "time": { "type": "string", "description": "24-hour time as HH:MM." }, "awaiting": { "type": ["string", "null"], "description": "Who has to agree, or null." } })),
+            ),
+            Verb::new("restore", Kind::Change, "Putting it back", "Puts an event back exactly as it was. Used by undo.", object(json!({ "id": text, "day": day, "time": text, "asking": { "type": ["object", "null"] } }))).hidden(),
         ]
     }
 
@@ -113,9 +157,10 @@ impl Capability for Calendar {
         match verb {
             "list" => {
                 let a: OnDay = input(args)?;
+                let day = label(&a.day)?;
                 let found = self.on(&a.day);
-                let n = found.len();
-                Ok(Outcome { summary: format!("{n} event{} on {}", if n == 1 { "" } else { "s" }, label(&a.day)?), result: json!(found), undo: None })
+                let n = found.iter().filter(|e| e["state"] != "leaving").count();
+                Ok(Outcome { summary: format!("{n} event{} on {day}", if n == 1 { "" } else { "s" }), result: json!(found), undo: None })
             }
             "find" => {
                 let a: Find = input(args)?;
@@ -131,12 +176,12 @@ impl Capability for Calendar {
             "free" => {
                 let a: Free = input(args)?;
                 let day = label(&a.day)?;
-                let busy: Vec<(u32, u32)> = self.on(&a.day).iter().map(|e| clock(&e.time).map(|s| (s, s + e.minutes))).collect::<Result<_, _>>()?;
-                let slot = (9 * 60..=17 * 60 - a.minutes).step_by(60).find(|start| busy.iter().all(|(s, e)| start + a.minutes <= *s || *start >= *e));
+                let busy: Vec<(u32, u32)> = self.entries.iter().filter(|e| e.day == a.day).map(|e| clock(&e.time).map(|s| (s, s + e.minutes))).collect::<Result<_, _>>()?;
+                let slot = (9 * 60..=(17 * 60u32).saturating_sub(a.minutes)).step_by(60).find(|start| busy.iter().all(|(s, e)| start + a.minutes <= *s || *start >= *e));
                 Ok(match slot {
                     Some(s) => {
                         let time = format!("{:02}:{:02}", s / 60, s % 60);
-                        Outcome { summary: format!("{day} {time} is free"), result: json!({ "day": a.day, "time": time }), undo: None }
+                        Outcome { summary: format!("You are free {day} at {time}"), result: json!({ "day": a.day, "time": time }), undo: None }
                     }
                     None => Outcome { summary: format!("{day} has no free slot"), result: Value::Null, undo: None },
                 })
@@ -146,10 +191,24 @@ impl Capability for Calendar {
                 let day = label(&a.day)?;
                 clock(&a.time)?;
                 let entry = self.entries.iter_mut().find(|e| e.id == a.id).ok_or_else(|| format!("No event has the id {}.", a.id))?;
-                let undo = json!({ "id": a.id, "day": entry.day, "time": entry.time });
+                let undo = json!({ "id": a.id, "day": entry.day, "time": entry.time, "asking": entry.asking });
+                // an event already asking keeps its original slot as the one it would return to
+                let (was_day, was_time) = entry.asking.take().map_or_else(|| (entry.day.clone(), entry.time.clone()), |old| (old.was_day, old.was_time));
+                entry.asking = a.awaiting.filter(|who| !who.trim().is_empty()).map(|who| Asking { who, was_day, was_time });
                 entry.day = a.day;
                 entry.time = a.time;
-                Ok(Outcome { summary: format!("{} → {day} {}", entry.title, entry.time), result: json!(entry), undo: Some(("calendar.move".into(), undo)) })
+                let summary = match &entry.asking {
+                    Some(asking) => format!("{}: asking {} for {day} {}", entry.title, asking.who, entry.time),
+                    None => format!("{} → {day} {}", entry.title, entry.time),
+                };
+                Ok(Outcome { summary, result: json!(entry), undo: Some(("calendar.restore".into(), undo)) })
+            }
+            "restore" => {
+                let a: Restore = input(args)?;
+                let entry = self.entries.iter_mut().find(|e| e.id == a.id).ok_or_else(|| format!("No event has the id {}.", a.id))?;
+                let undo = json!({ "id": a.id, "day": entry.day, "time": entry.time, "asking": entry.asking });
+                (entry.day, entry.time, entry.asking) = (a.day, a.time, a.asking);
+                Ok(Outcome { summary: format!("{} is back on {} {}", entry.title, label(&entry.day)?, entry.time), result: json!(entry), undo: Some(("calendar.restore".into(), undo)) })
             }
             other => Err(format!("calendar has no verb called {other}.")),
         }

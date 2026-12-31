@@ -14,9 +14,6 @@ pub enum Action {
     Patch(Patch),
     /// A call to a capability verb.
     Call { verb: String, args: Value },
-    /// A view was put on the Stage, or taken off it.
-    Open(String),
-    Close(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]

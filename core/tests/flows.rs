@@ -103,7 +103,7 @@ fn the_day_appears_before_the_sentence_ends_and_without_the_model() {
 
     let end = rig.hear("What's on my plate today?", true);
     assert!(patches(&end).is_empty(), "the rest of the sentence changes nothing");
-    assert_eq!(labels(&moments(&end)), [("Today", true, false)]);
+    assert!(moments(&end).is_empty(), "looking is not a change, so it leaves no moment");
     assert_eq!(rig.session.state(), State::Done);
 }
 
@@ -118,6 +118,7 @@ fn a_tap_updates_the_screen_without_the_model_and_can_be_pulled_back() {
     // the sentence at the top follows the data: the deadline is gone
     assert_eq!(rig.prop("today.lede", "rest"), "Four things on the calendar, two replies owed, and no deadlines.");
     assert_eq!(patches(&tapped).len(), 2, "only the two things that changed are sent");
+    assert_eq!(labels(&moments(&tapped)), [("Done: Send invoice to Northwind", true, false)], "every touch is a moment of its own");
 
     rig.send(Command::Back);
     assert_eq!(rig.session.stage(), &before, "pulling back restores the screen exactly");
@@ -135,11 +136,16 @@ fn moving_the_dentist_stops_at_a_hold_before_anything_is_sent() {
 
     let turn = rig.hear("Move the dentist to Friday", true);
     assert_eq!(rig.session.state(), State::Hold);
-    assert_eq!(rig.kids("today.calendar"), ["ev-standup", "ev-review", "ev-dinner"]);
-    assert_eq!(rig.marks(4), json!(["ev-sync", "ev-dentist", "ev-lunch"]), "Friday now holds the dentist, at 10:00");
-    assert_eq!(rig.prop("today.lede", "rest"), "Three things on the calendar, two replies owed, and one deadline: Send invoice to Northwind.");
+
+    // Nobody has asked the clinic yet, so nothing is shown as settled.
+    assert_eq!(rig.kids("today.calendar"), ["ev-standup", "ev-review", "ev-dentist", "ev-dinner"], "the old slot stays until the clinic agrees");
+    assert_eq!(rig.prop("ev-dentist", "state"), "leaving");
+    assert_eq!(rig.prop("ev-dentist", "meta"), "Asking Brightsmile for Fri 15 Jan 10:00");
+    assert_eq!(rig.marks(4), json!([{ "id": "ev-sync", "state": "set" }, { "id": "ev-dentist", "state": "asking" }, { "id": "ev-lunch", "state": "set" }]));
+    assert!(turn.contains(&Event::Intent { text: "Asking Brightsmile for Fri 10:00".into(), soft: false }));
 
     let hold = turn.iter().find_map(|e| if let Event::Hold { hold } = e { Some(hold) } else { None }).expect("a hold is shown");
+    assert_eq!(hold.title, "Send this to Brightsmile Dental?");
     assert_eq!(hold.fields[0], ("To".to_string(), "Brightsmile Dental <front-desk@brightsmile.example>".to_string()));
     assert_eq!(hold.yes, "Send");
     assert_eq!(rig.sent(), "0 sent", "nothing leaves before the yes");
@@ -156,17 +162,17 @@ fn a_yes_sends_once_and_the_send_cannot_be_pulled_back() {
     assert!(traces(&after).contains(&"Sent to Brightsmile Dental".to_string()));
     assert_eq!(rig.session.state(), State::Done);
     assert_eq!(rig.sent(), "1 sent");
-    assert_eq!(labels(&moments(&after)), [("Today", true, false), ("Dentist → Fri 15 Jan, 10:00", true, false), ("Sent to Brightsmile Dental", true, true)]);
+    assert_eq!(labels(&moments(&after)), [("Asking Brightsmile for Fri 10:00", true, false), ("Sent to Brightsmile Dental", true, true)]);
 
     // pulling back undoes the calendar change and leaves the sent email standing
     let back = rig.send(Command::Back);
-    assert!(rig.kids("today.calendar").contains(&"ev-dentist".to_string()));
-    assert_eq!(rig.marks(4), json!(["ev-sync", "ev-lunch"]));
-    assert_eq!(labels(&moments(&back)), [("Today", true, false), ("Dentist → Fri 15 Jan, 10:00", false, false), ("Sent to Brightsmile Dental", true, true)]);
+    assert_eq!(rig.prop("ev-dentist", "state"), "set");
+    assert_eq!(rig.marks(4).as_array().unwrap().len(), 2);
+    assert_eq!(labels(&moments(&back)), [("Asking Brightsmile for Fri 10:00", false, false), ("Sent to Brightsmile Dental", true, true)]);
     assert_eq!(rig.sent(), "1 sent");
 
     rig.send(Command::Forward);
-    assert_eq!(rig.marks(4), json!(["ev-sync", "ev-dentist", "ev-lunch"]));
+    assert_eq!(rig.prop("ev-dentist", "state"), "leaving");
 }
 
 #[test]
@@ -178,35 +184,54 @@ fn a_no_sends_nothing_and_keeps_what_was_already_done() {
     let after = rig.send(Command::Answer { yes: false });
     assert!(traces(&after).contains(&"Held back. Nothing was sent.".to_string()));
     assert_eq!(rig.sent(), "0 sent");
-    assert_eq!(labels(&moments(&after)), [("Today", true, false), ("Dentist → Fri 15 Jan, 10:00", true, false)]);
+    assert_eq!(labels(&moments(&after)), [("Asking Brightsmile for Fri 10:00", true, false)]);
     assert_eq!(rig.session.state(), State::Done);
 }
 
 #[test]
-fn saying_send_it_answers_the_hold() {
+fn only_a_plain_yes_sends_and_an_unclear_reply_keeps_holding() {
     let mut rig = Rig::new();
     rig.day_is_open();
     rig.hear("Move the dentist to Friday", true);
-    rig.hear("Send it", true);
+
+    // none of these is a plain yes or a plain no: the email stays held, unsent and undiscarded
+    for unclear in ["Make it shorter", "Send it to Maya instead", "No wait, send it", "Hmm", "Yes but change the time"] {
+        let events = rig.hear(unclear, true);
+        assert_eq!(rig.session.state(), State::Hold, "{unclear:?} should keep holding");
+        assert!(traces(&events).iter().any(|t| t.starts_with("Still holding")), "{unclear:?} should say it is still holding");
+    }
+    assert_eq!(rig.sent(), "0 sent");
+
+    rig.hear("Don't send that.", true);
+    assert_eq!(rig.session.state(), State::Done, "a plain no puts it away");
+    assert_eq!(rig.sent(), "0 sent");
+
+    // and a plain yes, on a fresh hold, sends exactly once
+    rig.send(Command::Back);
+    rig.hear("Move the dentist to Friday", true);
+    rig.hear("Send it!", true);
     assert_eq!(rig.sent(), "1 sent");
 }
 
 #[test]
-fn pulling_back_everything_empties_the_stage_and_forward_rebuilds_it() {
+fn pulling_back_returns_the_exact_screen_and_dismiss_clears_it() {
     let mut rig = Rig::new();
     rig.day_is_open();
+    let opened = rig.session.stage().clone();
     rig.hear("Move the dentist to Friday", true);
     rig.send(Command::Answer { yes: false });
-    let full = rig.session.stage().clone();
+    let moved = rig.session.stage().clone();
+    assert_ne!(moved, opened);
 
     rig.send(Command::Back);
-    rig.send(Command::Back);
-    assert_eq!(rig.session.stage(), &Stage::default());
+    assert_eq!(rig.session.stage(), &opened);
     assert!(rig.send(Command::Back).is_empty(), "nothing further back");
+    rig.send(Command::Forward);
+    assert_eq!(rig.session.stage(), &moved);
 
-    rig.send(Command::Forward);
-    rig.send(Command::Forward);
-    assert_eq!(rig.session.stage(), &full);
+    let gone = rig.send(Command::Dismiss);
+    assert_eq!(rig.session.stage(), &Stage::default());
+    assert!(moments(&gone).is_empty(), "putting the day away is not a change");
 }
 
 #[test]
@@ -233,7 +258,12 @@ fn a_wrong_call_is_refused_in_words_and_leaves_no_moment() {
     let mut rig = Rig::with(Unreachable);
     rig.day_is_open();
 
-    for (verb, args) in [("calendar.fly", json!({})), ("calendar.move", json!({ "id": "ev-dentist", "day": "Friday", "time": "10:00" })), ("calendar.move", json!({ "id": "ev-dentist", "day": "2027-01-15", "time": "10:00", "extra": 1 }))] {
+    for (verb, args) in [
+        ("calendar.fly", json!({})),
+        ("calendar.move", json!({ "id": "ev-dentist", "day": "Friday", "time": "10:00", "awaiting": null })),
+        ("calendar.move", json!({ "id": "ev-dentist", "day": "2027-01-15", "time": "25:00", "awaiting": null })),
+        ("calendar.move", json!({ "id": "ev-dentist", "day": "2027-01-15", "time": "10:00", "awaiting": null, "extra": 1 })),
+    ] {
         let events = rig.send(Command::Touch { verb: verb.into(), args });
         assert!(patches(&events).is_empty(), "{verb} changed the screen");
         assert!(moments(&events).is_empty(), "{verb} left a moment");

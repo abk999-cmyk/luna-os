@@ -17,7 +17,8 @@ Underneath, every capability (calendar, tasks, mail, files) is a headless module
 | Path | What it is |
 |---|---|
 | [`LUNA.md`](LUNA.md) | The one design document: what Luna is, how it should feel, how it is built. |
-| [`design/`](design/) | Clickable design prototypes. Open `design/index.html` in a browser. |
+| [`design/`](design/) | Clickable design prototypes (first pass). Open `design/index.html` in a browser. |
+| [`design/review/`](design/review/) | The review lens used before each round of work on the face, and the critiques so far. |
 | [`core/`](core/) | The headless core, in Rust: capabilities, the Stage, the undo journal, the loop. |
 | [`bench/`](bench/) | Speed measurements across the boundary between the core and a Swift face. |
 
@@ -27,8 +28,9 @@ Underneath, every capability (calendar, tasks, mail, files) is a headless module
 cd core && cargo test                  # the promises, checked end to end
 cargo run --release -- bench           # how fast the core is by itself
 cargo run --release                    # the core as a process: JSON lines in, JSON lines out
+cargo run --release -- ask "..."        # one live request, timed (needs a key in .env; costs a fraction of a cent)
 ```
 
 ## Status
 
-The look is chosen (Horizon) and the core works on a made-up day: the day view appears on half a sentence, taps and undo update the screen without a model, and nothing irreversible happens without a yes. A recorded stream stands in for the model. There is no native face, no speech and no real account yet.
+The look is chosen (Horizon) and revised after a design critique (`design/review/`). The core works on a made-up day, with a recorded model for tests and Claude Haiku live: the day appears on half a sentence, taps and undo need no model, a move that needs someone's agreement is shown as asked-for and not settled, and nothing irreversible happens without a plain yes. There is no native face, no speech and no real account yet.

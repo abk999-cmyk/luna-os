@@ -8,20 +8,23 @@ use std::time::Duration;
 
 pub struct Request {
     pub utterance: String,
-    /// Today's date as YYYY-MM-DD, so "Friday" can become a date.
-    pub today: String,
+    /// What the model needs so it does not have to look things up: today's date, what is
+    /// on the screen (with ids), and what is on any day the person mentioned.
+    pub context: String,
     /// The tool definitions from `Registry::tools`.
     pub tools: Value,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModelEvent {
-    /// Words for the person.
+    /// More of the model's reply to the person, as it is written.
     Text(String),
     /// Run this verb.
     Call { id: String, verb: String, args: Value },
     /// The model has asked for everything it wants this round and now waits for the results.
     Round,
+    /// Something went wrong. The words are for the person and say what to do next.
+    Failed(String),
     /// The request is finished.
     End,
 }

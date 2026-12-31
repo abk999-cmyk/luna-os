@@ -7,13 +7,13 @@
 
 use crate::capability::{Kind, Preview, Registry};
 use crate::caps::{calendar::Calendar, mail::Mail, tasks::Tasks};
-use crate::date::Date;
+use crate::date::{Date, mentioned};
 use crate::journal::{Action, Journal, MomentView};
 use crate::model::{Model, ModelEvent, Request, ToolResult};
 use crate::stage::{Patch, Stage};
 use crate::view::{Today, View, reflex};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -33,6 +33,8 @@ pub enum Command {
     Forward,
     /// Stop whatever is in flight.
     Cancel,
+    /// Put away what is on the Stage. Looking is not a change, so this leaves no moment.
+    Dismiss,
     /// Send the whole Stage and timeline again, for a face that has just attached.
     Sync,
     Quit,
@@ -49,7 +51,10 @@ pub enum Event {
     Intent { text: String, soft: bool },
     /// The thing on the Stage that Luna thinks is meant.
     Mark { id: Option<String> },
+    /// More of Luna's one-sentence reply, as it is written. Pieces are meant to be joined.
     Say { text: String },
+    /// Something went wrong, in words that say what to do next.
+    Trouble { text: String },
     /// One line of the work trace. `ms` is how long the verb took, once it has finished.
     Trace { text: String, verb: Option<String>, ms: Option<f64> },
     Patch { patch: Patch },
@@ -184,6 +189,15 @@ impl Session {
             Command::Back => self.travel(true),
             Command::Forward => self.travel(false),
             Command::Cancel => self.cut(),
+            Command::Dismiss => {
+                self.cut();
+                for view in std::mem::take(&mut self.open) {
+                    let patch = Patch::Del { id: view };
+                    if self.stage.apply(&patch).is_ok() {
+                        (self.emit)(Event::Patch { patch });
+                    }
+                }
+            }
             Command::Sync => {
                 for patch in self.stage.rebuild() {
                     (self.emit)(Event::Patch { patch });
@@ -199,11 +213,13 @@ impl Session {
 
     fn hear(&mut self, text: String, done: bool) {
         if self.pending.is_some() {
-            // While holding, the only thing a sentence can do is answer the hold.
+            // While holding, a sentence can only answer the hold, and only a plain yes sends.
             (self.emit)(Event::Heard { text: text.clone(), done });
             if done {
-                let said = text.to_lowercase();
-                self.answer(["send", "yes", "go ahead", "do it"].iter().any(|w| said.contains(w)));
+                match verdict(&text) {
+                    Some(yes) => self.answer(yes),
+                    None => (self.emit)(Event::Trace { text: "Still holding. Say “send it” or “not now”.".into(), verb: None, ms: None }),
+                }
             }
             return;
         }
@@ -222,8 +238,6 @@ impl Session {
                 self.reflexed = true;
                 self.intent(capital(view), true);
                 if !self.open.iter().any(|v| v == view) {
-                    self.journal.begin(&capital(view));
-                    self.journal.record(Action::Open(view.into()), vec![Action::Close(view.into())]);
                     self.open.push(view.into());
                     self.refresh();
                 }
@@ -236,7 +250,6 @@ impl Session {
             self.reflexed = false;
             let label = self.today.short();
             self.intent(format!("Today · {label}"), false);
-            self.commit();
             self.mark("");
             self.set_state(State::Done);
         } else {
@@ -255,7 +268,15 @@ impl Session {
         self.batch.clear();
         self.round_waiting = false;
 
-        let request = Request { utterance, today: self.today.iso(), tools: self.caps.tools() };
+        let mut tools = self.caps.tools();
+        if let Some(list) = tools.as_array_mut() {
+            list.push(json!({
+                "name": "presence_intent",
+                "description": "Show the person, in a few words, what you understood. Call it first with soft true, and again with soft false once the details are settled.",
+                "input_schema": { "type": "object", "properties": { "text": { "type": "string" }, "soft": { "type": "boolean" } }, "required": ["text", "soft"], "additionalProperties": false },
+            }));
+        }
+        let request = Request { context: self.context(&utterance), utterance, tools };
         let (model, inbox, live, turn) = (self.model.clone(), self.inbox.clone(), self.live.clone(), self.turn);
         std::thread::spawn(move || {
             let emit = |event| live.load(Ordering::SeqCst) == turn && inbox.send(Input::Model { turn, event }).is_ok();
@@ -263,11 +284,43 @@ impl Session {
         });
     }
 
+    /// Everything the model would otherwise have to ask for: the date, what is on screen,
+    /// and what is on any day that was mentioned. One round of calls is then usually enough.
+    fn context(&mut self, utterance: &str) -> String {
+        let mut out = format!("Today is {} ({}).\n\nOn screen:\n", self.today.long(), self.today.iso());
+        let mut any = false;
+        for id in self.stage.ids() {
+            let node = self.stage.get(id).expect("listed ids exist");
+            let prop = |key: &str| node.props.get(key).and_then(Value::as_str).unwrap_or("");
+            if matches!(node.kind.as_str(), "event" | "task" | "mail") {
+                any = true;
+                let done = if node.props.get("done") == Some(&Value::Bool(true)) { " (done)" } else { "" };
+                out += &format!("- {} [{id}]: {} {} {} {}{done}\n", node.kind, prop("time"), prop("from"), prop("title"), prop("meta"));
+            }
+        }
+        if !any {
+            out += "- nothing\n";
+        }
+        for day in mentioned(utterance, self.today).into_iter().filter(|d| *d != self.today) {
+            out += &format!("\n{} ({}):\n", day.long(), day.iso());
+            let events = self.caps.call("calendar.list", &json!({ "day": day.iso() })).ok().and_then(|o| o.result.as_array().cloned()).unwrap_or_default();
+            for e in &events {
+                let text = |key: &str| e.get(key).and_then(Value::as_str).unwrap_or("");
+                out += &format!("- {} {} for {} minutes [{}]\n", text("time"), text("title"), e["minutes"], text("id"));
+            }
+            if events.is_empty() {
+                out += "- nothing\n";
+            }
+        }
+        out
+    }
+
     /* ---- the model's side of a turn ---- */
 
     fn model_event(&mut self, event: ModelEvent) {
         match event {
             ModelEvent::Text(text) => (self.emit)(Event::Say { text }),
+            ModelEvent::Failed(text) => (self.emit)(Event::Trouble { text }),
             ModelEvent::Call { id, verb, args } => {
                 if self.caps.verb(&verb).is_some_and(|v| v.kind == Kind::Irreversible) {
                     self.hold(Pending { call_id: Some(id), verb, args });
@@ -426,14 +479,6 @@ impl Session {
                 Action::Call { verb, args } => {
                     let _ = self.caps.call(&verb, &args);
                 }
-                Action::Open(view) => self.open.push(view),
-                Action::Close(view) => {
-                    self.open.retain(|v| v != &view);
-                    let patch = Patch::Del { id: view };
-                    if self.stage.apply(&patch).is_ok() {
-                        (self.emit)(Event::Patch { patch });
-                    }
-                }
             }
         }
         self.refresh();
@@ -489,6 +534,22 @@ impl Session {
             self.marked = found.clone();
             (self.emit)(Event::Mark { id: found });
         }
+    }
+}
+
+/// What a reply to a hold means: a plain yes, a plain no, or neither. Anything that is not
+/// exactly one of the short phrases below is "neither", and neither never sends.
+fn verdict(said: &str) -> Option<bool> {
+    const YES: [&str; 12] = ["yes", "send", "send it", "send that", "yes send it", "ok", "okay", "ok send it", "go ahead", "do it", "sure", "yes please"];
+    const NO: [&str; 13] = ["no", "not now", "dont", "dont send", "dont send it", "dont send that", "cancel", "stop", "nope", "no thanks", "leave it", "never mind", "put it away"];
+    let words: String = said.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect();
+    let phrase = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    if YES.contains(&phrase.as_str()) {
+        Some(true)
+    } else if NO.contains(&phrase.as_str()) {
+        Some(false)
+    } else {
+        None
     }
 }
 

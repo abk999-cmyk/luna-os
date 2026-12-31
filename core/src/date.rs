@@ -65,9 +65,46 @@ impl Date {
     }
 }
 
+/// The days a sentence talks about ("tomorrow", "Friday"), in the order they were said.
+/// A weekday means the next one to come; said on that very day, it means a week later.
+pub fn mentioned(heard: &str, today: Date) -> Vec<Date> {
+    let lower = heard.to_lowercase();
+    let mut found: Vec<(usize, Date)> = Vec::new();
+    for (at, _) in lower.match_indices("today") {
+        found.push((at, today));
+    }
+    for (at, _) in lower.match_indices("tomorrow") {
+        found.push((at, today.plus(1)));
+    }
+    for (weekday, name) in DAYS.iter().enumerate() {
+        for (at, _) in lower.match_indices(&name.to_lowercase()) {
+            let ahead = (weekday as i64 - today.weekday() as i64).rem_euclid(7);
+            found.push((at, today.plus(if ahead == 0 { 7 } else { ahead })));
+        }
+    }
+    found.sort();
+    let mut days: Vec<Date> = Vec::new();
+    for (_, day) in found {
+        if !days.contains(&day) {
+            days.push(day);
+        }
+    }
+    days
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Date;
+    use super::{Date, mentioned};
+
+    #[test]
+    fn hears_the_days_a_sentence_mentions() {
+        let tuesday = Date::parse("2027-01-12").unwrap();
+        let said = |text| mentioned(text, tuesday).into_iter().map(Date::short).collect::<Vec<_>>();
+        assert_eq!(said("Move the dentist to Thursday, no, Friday"), ["Thu 14 Jan", "Fri 15 Jan"]);
+        assert_eq!(said("what about tomorrow"), ["Wed 13 Jan"]);
+        assert_eq!(said("next Tuesday"), ["Tue 19 Jan"]);
+        assert!(said("tick the invoice").is_empty());
+    }
 
     #[test]
     fn knows_its_days() {

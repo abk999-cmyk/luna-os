@@ -6,6 +6,7 @@
 
 pub mod capability;
 pub mod caps;
+pub mod claude;
 pub mod date;
 pub mod journal;
 pub mod model;

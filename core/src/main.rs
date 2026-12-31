@@ -3,7 +3,8 @@
 //! `luna-core bench` measures how long the core itself takes, with the model's own
 //! waiting time taken out.
 
-use luna_core::model::ScriptedModel;
+use luna_core::claude::Claude;
+use luna_core::model::{Model, ScriptedModel};
 use luna_core::session::{Command, Event, Input, Session};
 use serde_json::json;
 use std::io::{BufRead, Write};
@@ -14,24 +15,43 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         None | Some("serve") => serve(),
         Some("bench") => bench(),
+        Some("ask") => ask(&std::env::args().skip(2).collect::<Vec<_>>().join(" ")),
         Some(other) => {
-            eprintln!("luna-core: unknown command {other}. Use serve or bench.");
+            eprintln!("luna-core: unknown command {other}. Use serve, bench or ask.");
             std::process::exit(2);
         }
     }
 }
 
-fn serve() {
-    // LUNA_PACE=0 plays the recorded model with no waiting, for measurements.
+/// The live model when LUNA_MODEL_LIVE=1 and a key exists, otherwise the recording.
+/// LUNA_PACE=0 plays the recording with no waiting, for measurements.
+fn model() -> Arc<dyn Model> {
+    if std::env::var("LUNA_MODEL_LIVE").is_ok_and(|v| v == "1") {
+        match Claude::new() {
+            Ok(claude) => return Arc::new(claude),
+            Err(why) => eprintln!("luna-core: using the recorded model. {why}"),
+        }
+    }
     let pace = std::env::var("LUNA_PACE").ok().and_then(|p| p.parse().ok()).unwrap_or(1.0);
+    Arc::new(ScriptedModel::new(pace))
+}
+
+fn serve() {
     let started = Instant::now();
-    let out = std::io::stdout();
-    let (session, rx) = Session::demo(Arc::new(ScriptedModel::new(pace)), move |event| {
+    // Events go to a writer of their own, so a face that reads slowly can never stall the core.
+    let (lines, to_write) = std::sync::mpsc::channel::<String>();
+    let writer = std::thread::spawn(move || {
+        let mut out = std::io::stdout().lock();
+        for line in to_write {
+            if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+                break; // the face has gone
+            }
+        }
+    });
+    let (session, rx) = Session::demo(model(), move |event| {
         let mut line = serde_json::to_value(&event).expect("events are plain data");
         line["us"] = json!(started.elapsed().as_micros() as u64);
-        let mut out = out.lock();
-        let _ = writeln!(out, "{line}");
-        let _ = out.flush();
+        let _ = lines.send(line.to_string());
     });
 
     let inbox = session.inbox();
@@ -53,6 +73,38 @@ fn serve() {
         let _ = inbox.send(Input::Command(Command::Quit));
     });
     session.run(rx);
+    let _ = writer.join(); // everything said is written before the core exits
+}
+
+/// One live request on the made-up day, printed as it happens with the time of each event.
+/// A hold is answered with yes, so the whole path is timed; the made-up mail goes nowhere.
+fn ask(utterance: &str) {
+    let claude = match Claude::new() {
+        Ok(claude) => Arc::new(claude),
+        Err(why) => return eprintln!("luna-core: {why}"),
+    };
+    let before = claude.spend();
+    let started: Arc<Mutex<Instant>> = Arc::new(Mutex::new(Instant::now()));
+    let clock = started.clone();
+    let (mut session, rx) = Session::demo(claude.clone(), move |event| {
+        let ms = clock.lock().unwrap().elapsed().as_secs_f64() * 1000.0;
+        let line = match &event {
+            Event::Patch { patch } => serde_json::to_string(patch).unwrap_or_default().chars().take(110).collect(),
+            other => serde_json::to_string(other).unwrap_or_default(),
+        };
+        println!("{ms:8.0} ms  {line}");
+    });
+    session.handle(hear("What's on my plate today?", true));
+    println!("--- {utterance}");
+    *started.lock().unwrap() = Instant::now();
+    session.handle(hear(utterance, true));
+    session.settle(&rx);
+    if session.state() == luna_core::session::State::Hold {
+        session.handle(Input::Command(Command::Answer { yes: true }));
+        session.settle(&rx);
+    }
+    let after = claude.spend();
+    println!("--- {} requests, {} tokens in, {} out, ${:.5} this run, ${:.4} in all", after.requests - before.requests, after.input_tokens - before.input_tokens, after.output_tokens - before.output_tokens, after.usd - before.usd, after.usd);
 }
 
 fn hear(text: &str, done: bool) -> Input {

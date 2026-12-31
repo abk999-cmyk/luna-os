@@ -28,8 +28,26 @@ pub struct Verb {
     /// For the person: the trace line shown while it runs.
     pub doing: &'static str,
     pub kind: Kind,
-    /// JSON Schema of the input.
+    /// JSON Schema of the input. Every property is required and nothing extra is allowed,
+    /// so the model's input can be held to it exactly.
     pub input: Value,
+    /// Not offered to the model (the exact inverses that undo uses).
+    pub hidden: bool,
+}
+
+impl Verb {
+    pub fn new(name: &'static str, kind: Kind, doing: &'static str, does: &'static str, input: Value) -> Verb {
+        Verb { name, does, doing, kind, input, hidden: false }
+    }
+    pub fn hidden(mut self) -> Verb {
+        self.hidden = true;
+        self
+    }
+}
+
+/// An input schema with no properties.
+pub fn nothing() -> Value {
+    json!({ "type": "object", "properties": {}, "required": [], "additionalProperties": false })
 }
 
 pub struct Outcome {
@@ -107,7 +125,7 @@ impl Registry {
     /// Every verb as a tool definition for the model. Tool names cannot hold a dot, so
     /// "calendar.move" is offered as "calendar_move".
     pub fn tools(&self) -> Value {
-        let mut names: Vec<&String> = self.verbs.keys().collect();
+        let mut names: Vec<&String> = self.verbs.iter().filter(|(_, (_, verb))| !verb.hidden).map(|(name, _)| name).collect();
         names.sort();
         names
             .into_iter()
@@ -116,5 +134,28 @@ impl Registry {
                 json!({ "name": full.replace('.', "_"), "description": verb.does, "input_schema": verb.input, "strict": true })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::caps::{calendar::Calendar, mail::Mail, tasks::Tasks};
+
+    #[test]
+    fn every_verb_offered_to_the_model_has_a_strict_input() {
+        let caps = Registry::default().with(Calendar::demo()).with(Tasks::demo()).with(Mail::demo());
+        let tools = caps.tools();
+        let tools = tools.as_array().unwrap();
+        assert!(tools.len() >= 8);
+        for tool in tools {
+            let schema = &tool["input_schema"];
+            let props: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
+            let required: Vec<&str> = schema["required"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+            assert_eq!(schema["additionalProperties"], false, "{}", tool["name"]);
+            assert!(props.iter().all(|p| required.contains(&p.as_str())), "{} has an optional input", tool["name"]);
+            assert!(!tool["name"].as_str().unwrap().contains('.'), "tool names cannot hold a dot");
+        }
+        assert!(tools.iter().all(|t| t["name"] != "calendar_restore"), "undo's own verbs are not offered to the model");
     }
 }

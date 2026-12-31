@@ -1,6 +1,6 @@
 //! Tasks: made-up to-dos held in memory.
 
-use crate::capability::{Capability, Kind, Outcome, Verb, input};
+use crate::capability::{Capability, Kind, Outcome, Verb, input, nothing};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -40,14 +40,8 @@ impl Capability for Tasks {
 
     fn verbs(&self) -> Vec<Verb> {
         vec![
-            Verb { name: "list", does: "List every task, with whether it is done and when it is due.", doing: "Checking your tasks", kind: Kind::Read, input: json!({ "type": "object", "properties": {}, "additionalProperties": false }) },
-            Verb {
-                name: "set_done",
-                does: "Tick a task as done, or untick it.",
-                doing: "Ticking it",
-                kind: Kind::Change,
-                input: json!({ "type": "object", "properties": { "id": { "type": "string" }, "done": { "type": "boolean" } }, "required": ["id", "done"], "additionalProperties": false }),
-            },
+            Verb::new("list", Kind::Read, "Checking your tasks", "List every task, with whether it is done and when it is due.", nothing()),
+            Verb::new("set_done", Kind::Change, "Ticking it", "Tick a task as done, or untick it.", json!({ "type": "object", "properties": { "id": { "type": "string" }, "done": { "type": "boolean" } }, "required": ["id", "done"], "additionalProperties": false })),
         ]
     }
 
