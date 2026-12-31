@@ -72,7 +72,7 @@ A layer of light over the Mac, built natively in `face/`. It has been through tw
 - **The day is an opinion, then one column.** A headline that says what matters, then today in the order it runs: what cannot wait first, replies owed in the first real gap. A move is shown in the event's own row, so nothing jumps.
 - **Nothing is shown as true before it is.** A move that involves someone else keeps the old slot and says "not asked yet", then "has been asked" once the message goes.
 - **The hold lives on the line,** in amber, which means "needs you" and nothing else. A plain yes sends, a plain no puts it away, anything else rewords the message in place or is simply answered while it waits. Put Luna away and it folds into one amber bead.
-- **Every touch is a moment,** and looking is not. When undo meets something already sent, Luna holds a correction for your yes.
+- **Every touch is a moment,** and looking is not. What was done shows for a couple of seconds, then clears. Only a sideways pull undoes; up and down is for reading. When undo meets something already sent, Luna holds a correction for your yes.
 - **Luna shows, and rarely talks:** the result plus at most one sentence, set where your words were.
 - **Trouble** is said in the same place, with what still works.
 - **Type and light.** Four sizes: 34 and 19 in a serif for headlines and messages, 22 for your words, 17 for rows; 13 for detail and nothing smaller. Gloss only on what you press. New things arrive lit and settle.

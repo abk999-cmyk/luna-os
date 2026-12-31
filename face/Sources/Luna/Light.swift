@@ -7,7 +7,7 @@ import MetalKit
 
 @MainActor final class Light: NSObject, MTKViewDelegate {
     enum Mood { case away, waiting, resting, listening, working, needsYou, done }
-    var mood = Mood.away { didSet { if mood == .done && oldValue != .done { bloom = 1 }; wake() } }
+    var mood = Mood.away { didSet { if mood == .done && oldValue != .done { bloomed = CACurrentMediaTime() }; wake() } }
     /// How much of the screen's height, from the bottom, falls into dusk.
     var reach: Float = 0 { didSet { wake() } }
     var voice: () -> Float = { 0 }
@@ -18,7 +18,9 @@ import MetalKit
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
     private var now = Uniforms()
-    private var bloom: Float = 0
+    private var bloomed = -Double.infinity
+    /// How long the light takes to climb through the answer when something is done.
+    private static let climb = 1.2
     private var began = CACurrentMediaTime()
     private(set) var frames = Frames()
 
@@ -28,7 +30,7 @@ import MetalKit
         var level: Float = 0
         var tint = SIMD4<Float>(0.74, 0.82, 1, 0) // colour, and how bright the line is
         var reach: Float = 0
-        var bloom: Float = 0
+        var bloom: Float = 0 // 1 as it leaves the line, 0 once it has gone
         var busy: Float = 0
         var alive: Float = 0
         var fold: Float = 0
@@ -78,8 +80,7 @@ import MetalKit
         now.busy += (busy - now.busy) * k
         now.level += (voice() - now.level) * 0.4
         now.fold += ((mood == .waiting ? 1 : 0) - now.fold) * k
-        bloom *= 0.955
-        now.bloom = calm ? 0 : bloom
+        now.bloom = calm ? 0 : Float(max(0, 1 - (CACurrentMediaTime() - bloomed) / Self.climb))
         now.time = Float(CACurrentMediaTime() - began)
         let scale = Float(view.window?.backingScaleFactor ?? 2)
         now.size = [Float(view.drawableSize.width) / scale, Float(view.drawableSize.height) / scale]
@@ -133,7 +134,8 @@ import MetalKit
         // dusk: near-black at the bottom, gone at the top of its reach
         float top = max(u.reach * u.size.y, 1.0);
         float solid = top * 0.6; // behind the words; above them it is gone within a hand's width
-        float dusk = u.reach > 0.001 ? 0.93 * (1 - smoothstep(solid, min(top, solid + 260.0), p.y)) * smoothstep(0.0, 0.12, u.reach) : 0.0;
+        float column = 1 - smoothstep(350.0, 620.0, abs(mid * u.size.x)); // nothing of the Mac shows through the words
+        float dusk = u.reach > 0.001 ? (0.96 + 0.032 * column) * (1 - smoothstep(solid, min(top, solid + 260.0), p.y)) * smoothstep(0.0, 0.12, u.reach) : 0.0;
 
         // the line: still at rest, alive with the voice
         float env = exp(-mid * mid * 22);
@@ -145,6 +147,11 @@ import MetalKit
 
         // light rising off it into the content
         float glow = exp(-mid * mid * 9) * exp(-max(p.y - ground, 0.0) / (70 + 120 * u.bloom + 60 * u.level * u.alive)) * (0.20 + 0.5 * u.bloom + 0.25 * u.level * u.alive);
+        // when something is done, a band of that light climbs from the line up through the answer
+        float gone = 1 - u.bloom;
+        float risen = ground + (1 - u.bloom * u.bloom) * max(solid, 160.0);
+        float from = p.y - risen;
+        glow += u.bloom * smoothstep(0.0, 0.12, gone) * 0.42 * exp(-mid * mid * 9) * exp(-from * from / (from > 0 ? 1800.0 : 16000.0));
         if (p.y < ground) glow *= smoothstep(-6.0, ground, p.y);
 
         // working: a point of light running along the line

@@ -18,7 +18,7 @@ struct Sheet: View {
                 // the old title steps back until the page says what the new words are
                 Headline(small: page.text("meta"), text: Text(page.text("title"))).opacity(luna.rewriting ? 0.4 : 1).transition(.arrive)
             }
-            Reading(name: "sheet", luna: luna) {
+            Reading(luna: luna) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(luna.blocks, id: \.place) { block in
                         BlockView(block: block, luna: luna).padding(.top, luna.gap(above: block)).transition(.arrive)
@@ -152,7 +152,6 @@ struct CopyButton: View {
 /// As tall as its content until there is no more room; then it scrolls, and fades where there
 /// is more to see.
 struct Reading<Content: View>: View {
-    let name: String
     let luna: Luna
     @ViewBuilder let content: Content
     @State private var more = More()
@@ -175,9 +174,7 @@ struct Reading<Content: View>: View {
                 }
                 .padding(.horizontal, -24).animation(.easeOut(duration: 0.2), value: more)
             }
-            .onChange(of: more) { luna.long = more == More() ? (luna.long == name ? nil : luna.long) : name }
             .onChange(of: luna.page?.text("title")) { position.scrollTo(edge: .top) }
-            .onDisappear { if luna.long == name { luna.long = nil } }
     }
 }
 

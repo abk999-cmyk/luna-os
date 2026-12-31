@@ -17,25 +17,23 @@ import SwiftUI
 final class Layer: NSPanel {
     var onPull: (Bool) -> Void = { _ in }
     var onUndo: (Bool) -> Void = { _ in }
-    /// Whether something on the Stage is longer than its place.
-    var isLong: () -> Bool = { false }
     private var pulled: CGFloat = 0
     /// Whether this gesture is for reading, once it has moved enough to tell.
     private var reads: Bool?
     override var canBecomeKey: Bool { true }
 
-    /// Two fingers back undoes; forward brings it back. One step for each gesture. Only when
-    /// something is too long for its place do up and down scroll it, and then sideways still
-    /// undoes. A gesture is one or the other from its first movement to its last.
+    /// Two fingers back undoes; forward brings it back. One step for each gesture. Only a
+    /// sideways pull does this: up and down is for reading, and must never undo anything.
+    /// A gesture is one or the other from its first movement to its last.
     override func sendEvent(_ event: NSEvent) {
         guard event.type == .scrollWheel else { return super.sendEvent(event) }
         let (x, y) = (event.scrollingDeltaX, event.scrollingDeltaY)
-        if event.phase == .began { pulled = 0 }
-        if event.phase == .began || event.phase.isEmpty && event.momentumPhase.isEmpty { reads = nil }
-        if reads == nil, x != 0 || y != 0 { reads = isLong() && abs(y) >= abs(x) }
-        if reads ?? isLong() { return super.sendEvent(event) }
+        if event.phase == .began { (pulled, reads) = (0, nil) }
+        if event.phase.isEmpty && event.momentumPhase.isEmpty { reads = true } // a mouse wheel
+        if reads == nil, x != 0 || y != 0 { reads = abs(y) >= abs(x) }
+        if reads ?? true { return super.sendEvent(event) }
         guard event.momentumPhase.isEmpty, pulled.isFinite else { return }
-        pulled += abs(x) > abs(y) ? x : y
+        pulled += x
         if abs(pulled) > 60 {
             onPull(pulled > 0)
             pulled = .infinity // spent until the next gesture
@@ -47,7 +45,7 @@ final class Layer: NSPanel {
     }
 }
 
-@MainActor final class App: NSObject, NSApplicationDelegate {
+@MainActor final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let luna = Luna()
     private let key = Key()
     private let ear = Ear()
@@ -55,6 +53,7 @@ final class Layer: NSPanel {
     private var light: Light!
     private var layer: Layer!
     private var menu: NSStatusItem!
+    private let microphone = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private var measuring: Timer?
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -78,7 +77,6 @@ final class Layer: NSPanel {
             root.addSubview(view)
         }
         layer.contentView = root
-        layer.isLong = { [luna] in luna.long != nil }
         layer.onPull = { [luna] back in back ? luna.back() : luna.forward() }
         layer.onUndo = { [luna] back in back ? luna.back() : luna.forward() }
 
@@ -124,11 +122,9 @@ final class Layer: NSPanel {
         }
         Log.note("microphone", ear.permissionInWords)
         guard ear.permission == .authorized || ear.recording != nil else { return needMicrophone() }
-        luna.instruct(learned
-            ? "The microphone is on. Hold right Command and talk."
-            : "The microphone is on. Hold right Command, ask “What’s on my plate today?”, and let go.", stays: !learned)
+        if learned { return luna.instruct("Hold right Command and talk.", stays: false) }
+        luna.instruct("The microphone is on. Hold right Command, ask “What’s on my plate today?”, and let go.")
         remindOfOtherWay()
-        if learned { return }
         key.onWrongKey = { [weak self] in
             guard let self, !learned else { return }
             Log.note("left command held")
@@ -279,6 +275,8 @@ final class Layer: NSPanel {
         menu = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         menu.button?.image = NSImage(systemSymbolName: "moon", accessibilityDescription: "Luna")
         let items = NSMenu()
+        items.delegate = self
+        items.addItem(microphone)
         for (title, action) in [("Talk or type to Luna", #selector(talk)), ("Use a copy of my calendar", #selector(useMine)), ("Use the made-up week", #selector(useMadeUp)), ("Quit Luna", #selector(quit))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
@@ -286,6 +284,8 @@ final class Layer: NSPanel {
         }
         menu.menu = items
     }
+    /// The menu always says how things stand with the microphone.
+    func menuNeedsUpdate(_ menu: NSMenu) { microphone.title = "Microphone: \(ear.permissionInWords)" }
     @objc private func talk() { pressed(); tapped() }
     @objc private func quit() { NSApp.terminate(nil) }
     @objc private func useMine() {

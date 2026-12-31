@@ -53,7 +53,7 @@ struct Face: View {
                 VStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 22) {
                         if luna.showsDay { DayView(luna: luna).transition(.arrive) }
-                        if let glance = luna.glance, !luna.glanceInRow { GlanceLine(glance: glance, soft: luna.soft).transition(.arrive) }
+                        if let glance = luna.glance, !luna.glanceInRow { GlanceLine(glance: glance, soft: luna.soft, alone: !luna.showsDay && !luna.showsSheet).transition(.arrive) }
                         if luna.showsSheet { Sheet(luna: luna).transition(.arrive) }
                     }
                     .frame(maxWidth: 680, alignment: .leading)
@@ -66,7 +66,7 @@ struct Face: View {
             .padding(.bottom, Self.foot)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
-        .overlay(alignment: .bottomLeading) { Moments(moments: luna.moments) }
+        .overlay(alignment: .bottomLeading) { Moments(moments: luna.moments).opacity(luna.recalling ? 1 : 0).animation(.easeOut(duration: 0.4), value: luna.recalling) }
         .foregroundStyle(Color.ink)
         .opacity(luna.awake ? 1 : 0)
         .animation(.settle, value: luna.glance)
@@ -139,14 +139,15 @@ struct DayView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             let rest = Text(luna.lede?.text("rest") ?? "").foregroundStyle(Color.quiet)
-            Headline(small: luna.day?.text("title") ?? "", text: Text("\(luna.lede?.text("lead") ?? "") \(rest)"), roomy: true)
-            Reading(name: "day", luna: luna) {
+            if luna.about == nil { Headline(small: luna.day?.text("title") ?? "", text: Text("\(luna.lede?.text("lead") ?? "") \(rest)"), roomy: true).transition(.opacity) }
+            Reading(luna: luna) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(luna.rows) { row in
+                    ForEach(luna.about.map { [$0] } ?? luna.rows) { row in
                         RowView(row: row, luna: luna).transition(.arrive)
                     }
                 }
             }
+            .fixedSize(horizontal: false, vertical: luna.about != nil) // one row never scrolls, and leaves its room to the letter
         }
     }
 }
@@ -260,6 +261,8 @@ struct Bead: View {
 struct GlanceLine: View {
     let glance: Glance
     let soft: Bool
+    /// With nothing else on the Stage it sits in the middle; otherwise it lines up with the rest.
+    let alone: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -275,7 +278,7 @@ struct GlanceLine: View {
             .font(.voice22)
             if let note = glance.note { Text(note).font(.small).foregroundStyle(Color.quiet) }
         }
-        .frame(maxWidth: .infinity, alignment: glance.to == nil ? .center : .leading)
+        .frame(maxWidth: .infinity, alignment: glance.to == nil && alone ? .center : .leading)
     }
 }
 
@@ -283,11 +286,9 @@ struct GlanceLine: View {
 struct HoldHead: View {
     let hold: Hold
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(hold.title).font(.small).foregroundStyle(Color.amber).accessibilityAddTraits(.isHeader)
-            ForEach(hold.fields, id: \.self) { field in
-                if field.count == 2 { Text("\(field[0]): \(field[1])").font(.small).foregroundStyle(Color.quiet) }
-            }
+        VStack(alignment: .leading, spacing: 6) {
+            Text(hold.title).font(.headline34).foregroundStyle(Color.amber).lineLimit(2).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+            Text(hold.fields.compactMap(\.last).joined(separator: "  ·  ")).font(.small).foregroundStyle(Color.quiet).lineLimit(1)
         }
     }
 }

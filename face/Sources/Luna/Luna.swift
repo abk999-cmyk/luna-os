@@ -28,6 +28,9 @@ struct Row: Identifiable, Equatable {
     private(set) var draft: String?
     private(set) var hold: Hold?
     private(set) var moments: [Moment] = []
+    /// What was done is on show only while it is news. After that, old business stays out of the way.
+    private(set) var recalling = false
+    @ObservationIgnored private var forget: Task<Void, Never>?
     private(set) var marked: String?
     private(set) var day: Row?
     private(set) var lede: Row?
@@ -35,8 +38,6 @@ struct Row: Identifiable, Equatable {
     private(set) var page: Row?
     /// The rows of the day, or the blocks of the page.
     private(set) var rows: [Row] = []
-    /// What is longer than its place right now, and so scrolls.
-    @ObservationIgnored var long: String?
     /// What is being typed, or nil when not typing.
     var typing: String? { didSet { if let typing, !typing.isEmpty, oldValue?.isEmpty == true { stopListening() } } }
     var pointing: String?
@@ -62,7 +63,9 @@ struct Row: Identifiable, Equatable {
 
     /// Whether there is anything to press or point at. If not, every click goes to the Mac.
     var touchable: Bool { awake && (day != nil || page != nil || hold != nil || typing != nil) }
-    var showsDay: Bool { day != nil && hold == nil && draft == nil }
+    /// The row a message is about. It stays lit where it was, and the rest of the day steps back.
+    var about: Row? { (hold != nil || draft != nil) && glance?.to != nil ? rows.first { $0.id == marked } : nil }
+    var showsDay: Bool { day != nil && (hold == nil && draft == nil || about != nil) }
     /// A move of something already on screen is shown in its own row, not said twice.
     var glanceInRow: Bool { showsDay && glance?.to != nil && rows.contains { $0.id == marked } }
 
@@ -87,19 +90,28 @@ struct Row: Identifiable, Equatable {
         case "mark": marked = event.id
         case "say": say = event.text
             timing.firstContent()
-        case "trouble": trouble = event.text
+        case "trouble": (trouble, glance) = (event.text, nil)
         case "draft": draft = event.text
         case "hold":
             if event.hold != hold { tone = .needsYes }
             (hold, draft) = (event.hold, nil)
         case "held": (hold, draft) = (nil, nil)
         case "moments":
-            if event.list != moments { tone = .done }
+            if event.list != moments { tone = .done; recall() }
             moments = event.list ?? []
         case "patch": if let patch = event.patch { apply(patch); timing.firstContent() }
         default: return
         }
         stir()
+    }
+
+    private func recall() {
+        recalling = true
+        forget?.cancel()
+        forget = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            if !Task.isCancelled { self?.recalling = false }
+        }
     }
 
     private func apply(_ p: Patch) {
@@ -143,7 +155,7 @@ struct Row: Identifiable, Equatable {
         if let pointing { command["pointing"] = pointing }
         send(command)
     }
-    func complain(_ text: String) { typing = nil; trouble = text; state = hold == nil ? .idle : .hold; stir() }
+    func complain(_ text: String) { typing = nil; (trouble, glance) = (text, nil); state = hold == nil ? .idle : .hold; stir() }
     /// Says something the person has to act on. It stays until they do, unless they know it already.
     func instruct(_ text: String, stays: Bool = true) { clearLines(); say = text; self.stays = stays; stir() }
     func answer(_ yes: Bool) { send(["c": "answer", "yes": yes]) }
