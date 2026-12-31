@@ -59,6 +59,16 @@ impl Tree {
         self.kids.push(kid);
         self
     }
+    /// Everything it says, one block to a line with its id, for the model to read.
+    pub fn words(&self) -> String {
+        let said: Vec<&str> = ["lead", "title", "text", "meta"].iter().filter_map(|k| self.props.get(*k).and_then(Value::as_str)).filter(|s| !s.is_empty()).collect();
+        let mut out = format!("[{}] {}", self.id, said.join(" · "));
+        for kid in &self.kids {
+            out += "\n";
+            out += &kid.words();
+        }
+        out
+    }
     pub fn kids(mut self, kids: impl IntoIterator<Item = Tree>) -> Tree {
         self.kids.extend(kids);
         self

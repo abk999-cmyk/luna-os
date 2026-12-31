@@ -3,6 +3,7 @@
 //! A capability is data plus a short list of verbs, each with a strict description of its
 //! input. It has no screen of its own. Built-in ones and outside services look the same from here.
 
+use crate::stage::Tree;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -33,14 +34,20 @@ pub struct Verb {
     pub input: Value,
     /// Not offered to the model (the exact inverses that undo uses).
     pub hidden: bool,
+    /// The input field whose text is worth showing while it is still being written.
+    pub streams: Option<&'static str>,
 }
 
 impl Verb {
     pub fn new(name: &'static str, kind: Kind, doing: &'static str, does: &'static str, input: Value) -> Verb {
-        Verb { name, does, doing, kind, input, hidden: false }
+        Verb { name, does, doing, kind, input, hidden: false, streams: None }
     }
     pub fn hidden(mut self) -> Verb {
         self.hidden = true;
+        self
+    }
+    pub fn streams(mut self, field: &'static str) -> Verb {
+        self.streams = Some(field);
         self
     }
 }
@@ -57,6 +64,22 @@ pub struct Outcome {
     pub summary: String,
     /// The call that takes this back, for a `Change`.
     pub undo: Option<(String, Value)>,
+    /// The name of one of this capability's pages, to put on the Stage as the answer.
+    pub shows: Option<String>,
+}
+
+impl Outcome {
+    pub fn new(summary: impl Into<String>, result: Value) -> Outcome {
+        Outcome { summary: summary.into(), result, undo: None, shows: None }
+    }
+    pub fn undo(mut self, verb: &str, args: Value) -> Outcome {
+        self.undo = Some((verb.into(), args));
+        self
+    }
+    pub fn shows(mut self, page: impl Into<String>) -> Outcome {
+        self.shows = Some(page.into());
+        self
+    }
 }
 
 /// Exactly what will happen, shown to the person before an irreversible verb runs.
@@ -76,6 +99,12 @@ pub trait Capability: Send {
     fn name(&self) -> &'static str;
     fn verbs(&self) -> Vec<Verb>;
     fn call(&mut self, verb: &str, args: &Value) -> Result<Outcome, String>;
+    /// Describes one of this capability's pages, built with the blocks in `view.rs`. It is
+    /// asked for again after every change, so it must read the current data and do nothing
+    /// else. `None` means the page no longer exists and is taken off the Stage.
+    fn page(&self, _name: &str) -> Option<Tree> {
+        None
+    }
     /// How to show an irreversible call before it runs. The default shows the raw input.
     fn preview(&self, verb: &str, args: &Value) -> Preview {
         Preview {
@@ -123,6 +152,10 @@ impl Registry {
     pub fn call(&mut self, full: &str, args: &Value) -> Result<Outcome, String> {
         let (cap, verb) = self.verbs.get(full).ok_or_else(|| format!("There is no verb called {full}."))?;
         self.caps[*cap].call(verb.name, args)
+    }
+
+    pub fn page(&self, cap: &str, name: &str) -> Option<Tree> {
+        self.caps.iter().find(|c| c.name() == cap)?.page(name)
     }
 
     pub fn preview(&self, full: &str, args: &Value) -> Option<Preview> {

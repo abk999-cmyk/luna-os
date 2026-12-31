@@ -198,15 +198,15 @@ impl Capability for Calendar {
                 let day = label(&a.day)?;
                 let found = self.on(&a.day);
                 let n = found.len();
-                Ok(Outcome { summary: format!("{n} event{} on {day}", if n == 1 { "" } else { "s" }), result: json!(found), undo: None })
+                Ok(Outcome::new(format!("{n} event{} on {day}", if n == 1 { "" } else { "s" }), json!(found)))
             }
-            "all" => Ok(Outcome { summary: String::new(), result: json!(self.entries), undo: None }),
+            "all" => Ok(Outcome::new("", json!(self.entries))),
             "free" => {
                 let a: Free = input(args)?;
                 let day = label(&a.day)?;
                 Ok(match self.free("", &a.day, a.minutes, 9 * 60) {
-                    Some(time) => Outcome { summary: format!("You are free {day} at {time}"), result: json!({ "day": a.day, "time": time }), undo: None },
-                    None => Outcome { summary: format!("{day} has no free slot"), result: Value::Null, undo: None },
+                    Some(time) => Outcome::new(format!("You are free {day} at {time}"), json!({ "day": a.day, "time": time })),
+                    None => Outcome::new(format!("{day} has no free slot"), Value::Null),
                 })
             }
             // Where a move would land. An event keeps its own time if that is free there;
@@ -223,7 +223,7 @@ impl Capability for Calendar {
                     _ => wanted.to_string(),
                 };
                 let clash = a.time.and(clash).map(|c| c.title.clone());
-                Ok(Outcome { summary: String::new(), result: json!({ "id": e.id, "title": e.title, "with": e.with, "from_day": e.day, "from_time": e.time, "day": day, "time": time, "clash": clash }), undo: None })
+                Ok(Outcome::new("", json!({ "id": e.id, "title": e.title, "with": e.with, "from_day": e.day, "from_time": e.time, "day": day, "time": time, "clash": clash })))
             }
             "move" => {
                 let a: Move = input(args)?;
@@ -235,13 +235,13 @@ impl Capability for Calendar {
                 let (was_day, was_time) = entry.asking.take().map_or_else(|| (entry.day.clone(), entry.time.clone()), |old| (old.was_day, old.was_time));
                 entry.asking = entry.with.clone().map(|who| Asking { who, asked: false, was_day, was_time });
                 (entry.day, entry.time) = (a.day, a.time);
-                Ok(Outcome { summary: format!("{} → {day} {}", entry.title, entry.time), result: json!(entry), undo: Some(("calendar.restore".into(), undo)) })
+                Ok(Outcome::new(format!("{} → {day} {}", entry.title, entry.time), json!(entry)).undo("calendar.restore", undo))
             }
             "restore" => {
                 let a: Restore = input(args)?;
                 let entry = self.entry(&a.id)?;
                 (entry.day, entry.time, entry.asking) = (a.day, a.time, a.asking);
-                Ok(Outcome { summary: format!("{} is back on {} {}", entry.title, label(&entry.day)?, entry.time), result: json!(entry), undo: None })
+                Ok(Outcome::new(format!("{} is back on {} {}", entry.title, label(&entry.day)?, entry.time), json!(entry)))
             }
             "asked" => {
                 let a: Asked = input(args)?;
@@ -249,7 +249,7 @@ impl Capability for Calendar {
                 for asking in self.entries.iter_mut().filter_map(|e| e.asking.as_mut()).filter(|x| who.contains(&x.who.to_lowercase())) {
                     asking.asked = true;
                 }
-                Ok(Outcome { summary: String::new(), result: Value::Null, undo: None })
+                Ok(Outcome::new("", Value::Null))
             }
             "load" => {
                 let a: Load = input(args)?;
@@ -258,7 +258,7 @@ impl Capability for Calendar {
                     clock(&e.time)?;
                 }
                 self.entries = a.events;
-                Ok(Outcome { summary: format!("{} events copied", self.entries.len()), result: Value::Null, undo: None })
+                Ok(Outcome::new(format!("{} events copied", self.entries.len()), Value::Null))
             }
             other => Err(format!("calendar has no verb called {other}.")),
         }

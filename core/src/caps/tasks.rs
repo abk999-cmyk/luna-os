@@ -50,14 +50,14 @@ impl Capability for Tasks {
             "list" => {
                 let _: Nothing = input(args)?;
                 let open = self.tasks.iter().filter(|t| !t.done).count();
-                Ok(Outcome { summary: format!("{open} open task{}", if open == 1 { "" } else { "s" }), result: json!(self.tasks), undo: None })
+                Ok(Outcome::new(format!("{open} open task{}", if open == 1 { "" } else { "s" }), json!(self.tasks)))
             }
             "set_done" => {
                 let a: SetDone = input(args)?;
                 let task = self.tasks.iter_mut().find(|t| t.id == a.id).ok_or_else(|| format!("No task has the id {}.", a.id))?;
                 let undo = json!({ "id": a.id, "done": task.done });
                 task.done = a.done;
-                Ok(Outcome { summary: format!("{}: {}", if a.done { "Done" } else { "Not done" }, task.title), result: json!(task), undo: Some(("tasks.set_done".into(), undo)) })
+                Ok(Outcome::new(format!("{}: {}", if a.done { "Done" } else { "Not done" }, task.title), json!(task)).undo("tasks.set_done", undo))
             }
             other => Err(format!("tasks has no verb called {other}.")),
         }

@@ -10,7 +10,7 @@
 //! is finished, and every guess is checked against the whole sentence before it counts.
 
 use crate::capability::{Kind, Preview, Registry};
-use crate::caps::{calendar::Calendar, mail::Mail, tasks::Tasks};
+use crate::caps::{calendar::Calendar, files::Files, mail::Mail, tasks::Tasks, web::Web, writing::Writing};
 use crate::date::{Date, mentioned};
 use crate::decide::{Ask, Decisions, Question, Rulebook, Tally};
 use crate::journal::{Call, Journal, MomentView};
@@ -108,6 +108,14 @@ pub enum Input {
     Model { turn: u64, event: ModelEvent },
 }
 
+/// What is on the Stage.
+#[derive(Debug, Clone, PartialEq)]
+enum Showing {
+    Day(Date),
+    /// A page of a capability, by the capability's name and the page's own.
+    Page(String, String),
+}
+
 /// A question already put to the model while the person was still talking.
 struct Early {
     gist: Vec<String>,
@@ -120,10 +128,9 @@ pub struct Session {
     caps: Registry,
     journal: Journal,
     decisions: Decisions,
-    /// The day on the Stage, if one is.
-    day: Option<Date>,
-    /// The day that was there before this sentence, while a guess is showing instead.
-    guessed_over: Option<Option<Date>>,
+    showing: Option<Showing>,
+    /// What was there before this sentence, while a guess is showing instead.
+    guessed_over: Option<Option<Showing>>,
     /// What "it" means: the last thing pointed at, named or changed.
     focus: Option<String>,
     /// The last few exchanges, so a follow-up makes sense to the model.
@@ -157,10 +164,10 @@ impl Session {
         let (inbox, rx) = channel();
         let session = Session {
             stage: Stage::default(),
-            caps: Registry::default().with(Calendar::demo()).with(Tasks::demo()).with(Mail::demo()),
+            caps: Registry::default().with(Calendar::demo()).with(Tasks::demo()).with(Mail::demo()).with(Writing::demo()).with(Files::demo()).with(Web::demo()),
             journal: Journal::default(),
             decisions: Decisions::new(Rulebook),
-            day: None,
+            showing: None,
             guessed_over: None,
             focus: None,
             history: VecDeque::new(),
@@ -338,8 +345,8 @@ impl Session {
     fn guess(&mut self, heard: &str, understood: &Heard) {
         match &understood.act {
             Some(Act::Day(day)) => {
-                self.guessed_over.get_or_insert(self.day);
-                self.show(Some(*day));
+                self.guessed_over.get_or_insert(self.showing.clone());
+                self.show(Some(Showing::Day(*day)));
             }
             Some(Act::Move { id, day, time }) => {
                 if let Some((_, glance)) = self.plan(id, *day, time.as_deref()) {
@@ -382,7 +389,7 @@ impl Session {
 
         match understood.act {
             Some(Act::Undo) => return self.back(),
-            Some(Act::Day(day)) => self.show(Some(day)),
+            Some(Act::Day(day)) => self.show(Some(Showing::Day(day))),
             Some(Act::When(id)) => {
                 if let Some((plan, glance)) = self.plan(&id, None, None) {
                     let glance = Glance { to: None, note: Some(text(&plan, "place").into()).filter(|p: &String| !p.is_empty()), ..glance };
@@ -459,7 +466,10 @@ impl Session {
     fn context(&mut self, utterance: &str, understood: &Heard) -> String {
         let mut out = format!("Today is {} ({}).\n", self.today.long(), self.today.iso());
         let mut days = vec![self.today];
-        days.extend(self.day.into_iter().chain(mentioned(utterance, self.today)));
+        if let Some(Showing::Day(day)) = &self.showing {
+            days.push(*day);
+        }
+        days.extend(mentioned(utterance, self.today));
         let mut shown: Vec<Date> = Vec::new();
         for day in days {
             if shown.contains(&day) {
@@ -470,6 +480,11 @@ impl Session {
             for e in read(&mut self.caps, "calendar.list", json!({ "day": day.iso() })) {
                 let with = e["with"].as_str().map(|w| format!(", with {w}")).unwrap_or_default();
                 out += &format!("- {} {}, {} minutes{with} [{}]\n", text(&e, "time"), text(&e, "title"), e["minutes"], text(&e, "id"));
+            }
+        }
+        if let Some(Showing::Page(cap, name)) = &self.showing {
+            if let Some(page) = self.caps.page(cap, name) {
+                out += &format!("\nOn screen, from {cap} ({name}); \"this\" most likely means it:\n{}\n", page.words());
             }
         }
         out += "\nTasks:\n";
@@ -509,10 +524,8 @@ impl Session {
             }
             ModelEvent::Failed(text) => (self.emit)(Event::Trouble { text }),
             ModelEvent::Writing { verb, json } => {
-                if self.caps.verb(&verb).is_some_and(|v| v.kind == Kind::Irreversible) {
-                    if let Some(text) = so_far(&json, "body") {
-                        (self.emit)(Event::Draft { text });
-                    }
+                if let Some(text) = self.caps.verb(&verb).and_then(|v| v.streams).and_then(|field| so_far(&json, field)) {
+                    (self.emit)(Event::Draft { text });
                 }
             }
             ModelEvent::Call { id, verb, args } => {
@@ -585,12 +598,16 @@ impl Session {
         };
         (self.emit)(Event::Trace { text: line, verb: Some(verb.into()), ms });
         let done = outcome?;
+        let shows = done.shows.and_then(|page| Some(Showing::Page(verb.split('.').next()?.into(), page)));
         if kind != Kind::Read {
             let undo = done.undo.map(|(verb, args)| Call { verb, args }).into_iter().collect();
             self.journal.record(Call { verb: verb.into(), args: args.clone() }, undo);
             self.label = Some(done.summary.clone());
-            self.refresh();
         }
+        if shows.is_some() {
+            self.showing = shows;
+        }
+        self.refresh();
         Ok((done.result, done.summary))
     }
 
@@ -750,20 +767,27 @@ impl Session {
 
     /* ---- the Stage ---- */
 
-    fn show(&mut self, day: Option<Date>) {
-        if self.day != day {
-            self.day = day;
+    fn show(&mut self, showing: Option<Showing>) {
+        if self.showing != showing {
+            self.showing = showing;
             self.refresh();
         }
     }
 
-    /// Describes the open day again and sends the face only what changed.
+    /// Describes what is showing again and sends the face only what changed.
     fn refresh(&mut self) {
-        let patches = match self.day {
-            Some(day) => self.stage.diff(&view::day(day, self.today, &mut self.caps)),
-            None if self.stage.is_empty() => Vec::new(),
-            None => vec![Patch::Del { id: view::DAY.into() }],
+        let want = match &self.showing {
+            Some(Showing::Day(day)) => Some(view::day(*day, self.today, &mut self.caps)),
+            Some(Showing::Page(cap, name)) => self.caps.page(cap, name),
+            None => None,
         };
+        if want.is_none() {
+            self.showing = None; // a page whose subject is gone goes with it
+        }
+        // one thing at a time: whatever else was there makes way first
+        let keep = want.as_ref().map(|t| t.id.as_str());
+        let mut patches: Vec<Patch> = [view::DAY, view::PAGE].into_iter().filter(|id| Some(*id) != keep && self.stage.get(id).is_some()).map(|id| Patch::Del { id: id.into() }).collect();
+        patches.extend(want.iter().flat_map(|tree| self.stage.diff(tree)));
         for patch in patches {
             if self.stage.apply(&patch).is_ok() {
                 (self.emit)(Event::Patch { patch });

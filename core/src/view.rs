@@ -13,6 +13,39 @@ use serde_json::{Value, json};
 /// The id of the day on the Stage.
 pub const DAY: &str = "day";
 
+/// The id of a capability's page on the Stage. Only one thing is on the Stage at a time.
+pub const PAGE: &str = "page";
+
+/* The blocks a capability builds its pages from. The face draws exactly these and nothing
+   else, so a new capability needs no new face. Ids must be stable: a block that keeps its id
+   is changed in place, and one that loses it leaves. */
+
+/// A page: a title in the headline face and one quiet line about it. An empty `meta` is fine.
+pub fn page(title: &str, meta: &str) -> Tree {
+    Tree::new(PAGE, "page").prop("title", title).prop("meta", meta)
+}
+
+/// Running text, set to be read. Paragraphs are separated by a blank line. With `copy`, the
+/// face offers to copy it.
+pub fn prose(id: &str, text: &str, copy: bool) -> Tree {
+    Tree::new(id, "prose").prop("text", text).prop("copy", copy)
+}
+
+/// One line in a list: a short word on the left ("PDF", "2"), what it is, and a quiet detail.
+pub fn item(id: &str, lead: &str, title: &str, meta: &str) -> Tree {
+    Tree::new(id, "item").prop("lead", lead).prop("title", title).prop("meta", meta)
+}
+
+/// A quiet closing line, such as where an answer came from.
+pub fn note(id: &str, text: &str) -> Tree {
+    Tree::new(id, "note").prop("text", text)
+}
+
+/// Makes a block run a verb when it is touched, without the model.
+pub fn tap(block: Tree, verb: &str, args: Value) -> Tree {
+    block.prop("tap", json!({ "verb": verb, "args": args }).to_string())
+}
+
 /// Everything a view reads is a list; a failed read shows as an empty one.
 pub fn read(caps: &mut Registry, verb: &str, args: Value) -> Vec<Value> {
     caps.call(verb, &args).ok().and_then(|o| o.result.as_array().cloned()).unwrap_or_default()

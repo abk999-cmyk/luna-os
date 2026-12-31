@@ -61,7 +61,8 @@ impl Capability for Mail {
                 "Sending it",
                 "Send an email. `to` is a name or an address; a name is looked up in the person's contacts. The person is shown the exact message and must say yes before it goes.",
                 json!({ "type": "object", "properties": { "to": text, "subject": text, "body": text }, "required": ["to", "subject", "body"], "additionalProperties": false }),
-            ),
+            )
+            .streams("body"),
             Verb::new("sent", Kind::Read, "Checking what was sent", "List the emails sent so far.", nothing()),
         ]
     }
@@ -71,18 +72,18 @@ impl Capability for Mail {
             "needs_reply" => {
                 let _: Nothing = input(args)?;
                 let n = self.waiting.len();
-                Ok(Outcome { summary: format!("{n} message{} waiting on you", if n == 1 { "" } else { "s" }), result: json!(self.waiting), undo: None })
+                Ok(Outcome::new(format!("{n} message{} waiting on you", if n == 1 { "" } else { "s" }), json!(self.waiting)))
             }
             "send" => {
                 let mut a: Send = input(args)?;
                 a.to = address(&a.to);
                 let summary = format!("Sent to {}", a.to.split('<').next().unwrap_or(&a.to).trim());
                 self.outbox.push(a);
-                Ok(Outcome { summary, result: json!({ "sent": true }), undo: None })
+                Ok(Outcome::new(summary, json!({ "sent": true })))
             }
             "sent" => {
                 let _: Nothing = input(args)?;
-                Ok(Outcome { summary: format!("{} sent", self.outbox.len()), result: json!(self.outbox), undo: None })
+                Ok(Outcome::new(format!("{} sent", self.outbox.len()), json!(self.outbox)))
             }
             other => Err(format!("mail has no verb called {other}.")),
         }
