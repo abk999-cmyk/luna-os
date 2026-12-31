@@ -76,6 +76,11 @@ import AppKit
         await wait(6)
         expect("the explanation is still there six seconds later", luna.awake && luna.trouble != nil)
 
+        luna.putAway()
+        await wait(1)
+        await press(.right, for: 0.1)
+        expect("a click and then silence is explained too, and Luna stays open", await until(9) { self.luna.trouble != nil })
+
         // 5. Two clicks with nothing said put Luna away.
         await press(.right, for: 0.1)
         await wait(0.5)

@@ -45,6 +45,8 @@ cd core && cargo test            # the promises, checked end to end
 
 ## Status
 
-**Not yet proven by a person: the real key and the real microphone.** Every check here plays both by itself. Until 31 December 2026 Luna could not see the right Command key at all, and every check still passed. The way it looks now was picked from one real press, recorded by a separate test app that was in front at the time; nobody has yet used Luna itself with a real key and a real voice.
+**Proven by a person, 31 December 2026:** the real right Command key, held from behind another app, and the real microphone, on one Mac. Luna saw all eight presses and heard a sentence in each of the seven holds. Before that day it could not see the key at all while every automatic check passed, because those checks play the key and the voice themselves.
+
+**Not yet proven by a person:** that every sentence is heard correctly and every answer is right, two fingers to undo, and a copy of a real calendar.
 
 The twenty-second demo runs end to end on a made-up week, played by its own script. Mail is practice only: nothing leaves the Mac. See "Not built yet" in LUNA.md.

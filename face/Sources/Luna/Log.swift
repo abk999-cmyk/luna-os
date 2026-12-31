@@ -10,6 +10,9 @@ enum Log {
     private static let queue = DispatchQueue(label: "luna.log", qos: .utility)
     private static let file = folder.appending(path: "log.txt")
 
+    /// Waits until everything noted so far is in the file.
+    static func finish() { queue.sync {} }
+
     static func note(_ what: String, _ why: String = "") {
         let line = "\(Date.now.formatted(.iso8601.time(includingFractionalSeconds: true)))  \(what)\(why.isEmpty ? "" : ": \(why)")\n"
         queue.async {

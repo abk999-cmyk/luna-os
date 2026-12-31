@@ -167,7 +167,7 @@ struct Row: Identifiable, Equatable {
         onChange()
     }
 
-    func coreIsGone() { complain("Luna’s core has stopped. Quit Luna from the moon in the menu bar and open it again."); stays = true; stir() }
+    func coreIsGone() { Log.note("the core stopped by itself"); complain("Luna’s core has stopped. Quit Luna from the moon in the menu bar and open it again."); stays = true; stir() }
 }
 
 /// Times for one press of the key, kept as numbers only: what was said is never written down.

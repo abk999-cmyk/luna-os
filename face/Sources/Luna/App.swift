@@ -155,7 +155,12 @@ final class Layer: NSPanel {
         return false
     }
 
-    func applicationWillTerminate(_ note: Notification) { core?.stop() }
+    /// Leaves a line, so that Luna having quit can be told apart from Luna having died.
+    func applicationWillTerminate(_ note: Notification) {
+        core?.stop()
+        Log.note("quit")
+        Log.finish()
+    }
 
     /* ---- the key ---- */
 
