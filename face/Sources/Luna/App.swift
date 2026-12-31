@@ -78,7 +78,10 @@ final class Layer: NSPanel {
         ear.onWords = { [weak self] words, done in self?.heard(words, done) }
         ear.onTrouble = { [luna] in luna.complain($0) }
         luna.stopListening = { [ear] in ear.cancel() }
-        key.onDown = { [weak self] in self?.pressed() }
+        key.onDown = { [weak self] in
+            Log.note("key down", NSApp.isActive ? "Luna in front" : "another app in front")
+            self?.pressed()
+        }
         key.onUp = { [weak self] in self?.released() }
         key.onTap = { [weak self] in self?.tapped() }
         key.onShortcut = { [weak self] in self?.steppedOn() }
@@ -98,13 +101,17 @@ final class Layer: NSPanel {
     /// Nothing is assumed: each step says what is needed and stays until it is done.
     private func firstMinute() async {
         if ear.permission == .notDetermined, ear.recording == nil {
+            Log.note("microphone", ear.permissionInWords)
             luna.instruct("macOS is asking whether Luna may use the microphone. Choose Allow, and we can talk.")
             await ear.ask()
         }
-        Log.note("microphone", ear.permission == .authorized ? "allowed" : "not allowed")
+        Log.note("microphone", ear.permissionInWords)
         guard ear.permission == .authorized || ear.recording != nil else { return needMicrophone() }
+        luna.instruct(learned
+            ? "The microphone is on. Hold right Command and talk."
+            : "The microphone is on. Hold right Command, ask “What’s on my plate today?”, and let go.", stays: !learned)
+        remindOfOtherWay()
         if learned { return }
-        luna.instruct("Hold right Command, ask “What’s on my plate today?”, and let go.")
         key.onWrongKey = { [weak self] in
             guard let self, !learned else { return }
             Log.note("left command held")
@@ -112,8 +119,18 @@ final class Layer: NSPanel {
         }
     }
 
+    /// If the key has not been seen for a while, says how to talk without it.
+    private func remindOfOtherWay() {
+        Task {
+            try? await Task.sleep(for: .seconds(20))
+            guard !used else { return }
+            Log.note("no key yet")
+            luna.instruct("I haven’t seen the key yet. You can also open Luna again, from Finder or Spotlight, and just talk or type.")
+        }
+    }
+
     private func needMicrophone() {
-        luna.instruct("I can’t hear you until Luna is allowed to use the microphone. I’ve opened the setting: switch Luna on there.")
+        luna.instruct("The microphone is off for Luna, so I can’t hear you. I’ve opened the setting: switch Luna on there.")
         if let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") { NSWorkspace.shared.open(settings) }
         Task {
             while ear.permission != .authorized { try? await Task.sleep(for: .seconds(1)) }
@@ -131,22 +148,32 @@ final class Layer: NSPanel {
         }
     }
 
+    /// Opening Luna while it is already open is the way in without the key.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        Log.note("opened again")
+        if !ear.isListening { talk() }
+        return false
+    }
+
     func applicationWillTerminate(_ note: Notification) { core?.stop() }
 
     /* ---- the key ---- */
 
+    /// Whether anyone has got through to Luna since it opened, by the key or without it.
+    private var used = false
+
     private func pressed() {
-        Log.note("key down")
+        used = true
         guard !ear.endsByItself || !ear.isListening else { return } // a second press ends what a tap began
+        // The light answers the key first, whatever happens next.
+        layer.orderFrontRegardless()
+        light.mood = .listening
         guard ear.permission == .authorized || ear.recording != nil else {
-            Log.note("cannot listen", "microphone not allowed")
-            layer.orderFrontRegardless()
+            Log.note("cannot listen", "microphone \(ear.permissionInWords)")
             return ear.permission == .notDetermined ? luna.instruct("macOS is asking whether Luna may use the microphone. Choose Allow, and we can talk.") : needMicrophone()
         }
         luna.timing.keyDown()
         light.onNextFrame = { [luna] in luna.timing.firstLight($0) }
-        layer.orderFrontRegardless()
-        light.mood = .listening
         luna.listen()
         ear.names = luna.rows.map { $0.text("title") }
         ear.start()
@@ -184,7 +211,7 @@ final class Layer: NSPanel {
 
     private func heard(_ words: String, _ done: Bool) {
         if !words.isEmpty { luna.typing = nil }
-        if done && !words.isEmpty { learned = true }
+        if done && !words.isEmpty && ear.recording == nil { learned = true }
         luna.hear(words, done: done)
     }
 

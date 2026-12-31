@@ -43,6 +43,13 @@ import Speech
     }
 
     var permission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
+    var permissionInWords: String {
+        switch permission {
+        case .authorized: "allowed"
+        case .notDetermined: "not asked yet"
+        default: "denied"
+        }
+    }
     func ask() async { _ = await AVCaptureDevice.requestAccess(for: .audio) }
 
     func start() {

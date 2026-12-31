@@ -119,8 +119,8 @@ struct Row: Identifiable, Equatable {
         send(command)
     }
     func complain(_ text: String) { typing = nil; trouble = text; state = hold == nil ? .idle : .hold; stir() }
-    /// Says something the person has to act on. It stays until they do.
-    func instruct(_ text: String) { clearLines(); say = text; stays = true; stir() }
+    /// Says something the person has to act on. It stays until they do, unless they know it already.
+    func instruct(_ text: String, stays: Bool = true) { clearLines(); say = text; self.stays = stays; stir() }
     func answer(_ yes: Bool) { send(["c": "answer", "yes": yes]) }
     func tick(_ row: Row) { send(["c": "touch", "verb": "tasks.set_done", "args": ["id": row.id, "done": !row.flag("done")]]) }
     func back() { clearLines(); send(["c": "back"]) }

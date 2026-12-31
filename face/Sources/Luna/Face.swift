@@ -80,6 +80,8 @@ struct Face: View {
                 .foregroundStyle(luna.settled ? Color.faint : Color.ink)
                 .shadow(color: .white.opacity(luna.settled ? 0 : 0.35), radius: 14)
                 .contentTransition(.interpolate)
+        } else if luna.state == .listening {
+            Text("Listening").font(.voice22).foregroundStyle(Color.faint)
         }
     }
 

@@ -1,8 +1,11 @@
 // The one key. Hold right Command and talk, or tap it and talk: both work.
 //
-// It reads the state of that single key a few dozen times a second, which needs no
-// permission and never sees what is typed. If any other key joins it, it was a shortcut
-// (right Command + C, say) and Luna steps back.
+// It looks at that single key a few dozen times a second, which needs no permission and never
+// sees what is typed. If any other key joins it, it was a shortcut (right Command + C, say)
+// and Luna steps back.
+//
+// macOS keeps two records of what is held. The one by key code never shows the right Command
+// key; the one by modifier flag does. `probe/` is how that was found, with a real press.
 
 import AppKit
 
@@ -18,9 +21,10 @@ import AppKit
     /// Called on every check, for things that follow the pointer.
     var onTick: () -> Void = {}
 
+    /// The flag macOS raises for each Command key (NX_DEVICERCMDKEYMASK and NX_DEVICELCMDKEYMASK).
+    enum Command: UInt64 { case right = 0x10, left = 0x08 }
     /// Whether a key is down. Replaced when checking Luna without a hand on the keyboard.
-    var isDown: (CGKeyCode) -> Bool = { CGEventSource.keyState(.combinedSessionState, key: $0) }
-    static let rightCommand: CGKeyCode = 54, leftCommand: CGKeyCode = 55
+    var isDown: (Command) -> Bool = { CGEventSource.flagsState(.hidSystemState).rawValue & $0.rawValue != 0 }
 
     private var timer: Timer?
     private var right = Press(), left = Press()
@@ -61,12 +65,12 @@ import AppKit
         onTick()
         let now = ProcessInfo.processInfo.systemUptime
         let others = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
-        switch right.see(down: isDown(Self.rightCommand), others: others, at: now) {
+        switch right.see(down: isDown(.right), others: others, at: now) {
         case .down: onDown()
         case .up(let held): held < Self.tap ? onTap() : onUp()
         case .joined: onShortcut()
         case nil: break
         }
-        if let onWrongKey, case .up(let held)? = left.see(down: isDown(Self.leftCommand), others: others, at: now) { if held < 30 { onWrongKey() } }
+        if let onWrongKey, case .up(let held)? = left.see(down: isDown(.left), others: others, at: now) { if held < 30 { onWrongKey() } }
     }
 }

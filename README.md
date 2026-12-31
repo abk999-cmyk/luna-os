@@ -31,15 +31,20 @@ Needs a Mac with Apple silicon, macOS 26, Xcode and Rust.
 open face/build/Luna.app         # hold right Command and talk; the moon in the menu bar quits
 ```
 
+If the key does nothing, open Luna a second time (from Finder, Spotlight or the line above): it listens without the key, and you can type.
+
 Luna keeps its key, spend total and log in `~/Library/Application Support/Luna`, outside the repository. Without a model key there (`.env`, one line: `ANTHROPIC_API_KEY=...`), Luna still answers everything that needs no model.
 
 ```bash
 cd core && cargo test            # the promises, checked end to end
 ./face/check.sh                  # lives a newcomer's first minute through the real app
 ./face/rehearse.sh               # plays the demo on screen with a recording and saves pictures
+./face/probe/build.sh            # builds a small app that shows how your Mac reports right Command
 ./face/measure.sh                # times the demo with a synthesised voice and the live model
 ```
 
 ## Status
 
-The twenty-second demo runs end to end on a made-up week. Mail is practice only: nothing leaves the Mac. See "Not built yet" in LUNA.md.
+**Not yet proven by a person: the real key and the real microphone.** Every check here plays both by itself. Until 31 December 2026 Luna could not see the right Command key at all, and every check still passed. The way it looks now was picked from one real press, recorded by a separate test app that was in front at the time; nobody has yet used Luna itself with a real key and a real voice.
+
+The twenty-second demo runs end to end on a made-up week, played by its own script. Mail is practice only: nothing leaves the Mac. See "Not built yet" in LUNA.md.
