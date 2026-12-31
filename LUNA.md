@@ -60,13 +60,54 @@ The back is built for the model; the front is built for you.
 
 Not a desktop with a chat box. Not a chat log with attachments. No dock, no app icons, no window management, no settings maze.
 
-## How it will be built (starting plan, confirmed by a short measured test)
+## How it is built
 
-- A small **core in Rust**: capabilities, storage, the model loop, the undo journal. Rust because it is fast, careful with memory, and has no pauses.
-- A **native Mac face in Swift**: real materials, 120 frames a second, on-device speech, a hold-to-talk key that works anywhere, and the option to sit above the whole Mac instead of inside a window.
-- **Models:** the newest fast Claude for the instant loop, a stronger Claude for hard requests. Exact models, streaming and caching are chosen against current documentation in the first technical test.
-- One vertical slice that feels like magic before any breadth: speak or type, watch the Stage fill in, see the trail, interrupt, undo.
+Two programs that talk to each other, so each can be the best tool for its job.
+
+- **The core, in Rust** (`core/`). It holds the capabilities, the Stage, the undo journal and the loop that listens and acts. It draws nothing. Rust because it is fast, careful with memory, and never pauses to tidy up.
+- **The face, in Swift** (not built yet). Native Mac materials, 120 frames a second, on-device speech, a hold-to-talk key that works anywhere, and a layer that sits above the whole Mac.
+- **Between them: plain lines of text.** The face sends what it hears; the core answers with a stream of small events ("heard this", "understood that", "add this row", "holding for your yes"). Any face can sit on the other end, including the prototypes in `design/`.
+
+Four ideas carry most of the weight:
+
+1. **Every change is a patch.** The screen is a tree of building blocks. The core never sends a new screen, only the difference: add this, change that, remove this. Each patch knows how to undo itself.
+2. **Screens follow data.** A view (such as the day) describes what should be showing by reading through the same verbs the model uses. After any change, the core describes it again and sends only what differs. So a tap, an undo and a model call all update the screen the same way, and none of them waits for the model to redraw anything.
+3. **Three kinds of verb.** *Read* verbs only look, and can run on half a sentence. *Change* verbs say how to change things back, which is what makes undo real. *Irreversible* verbs never run without a hold and a yes.
+4. **Reflexes before reasoning.** Requests Luna can answer by itself (the day view today) start the moment they are recognisable, with no model call. The model is for what needs thought.
+
+### The model
+
+- The instant loop will use the newest small, fast Claude (Claude Haiku 5.5). Hard requests go to a stronger one (Claude Opus 5.6, which requires 30-day data retention on the account).
+- Luna runs its own loop on the Messages API with the official Rust SDK, because the tools run on your Mac and you must be able to cut in mid-sentence.
+- Until a key exists, a recorded stream stands in for the model (`core/recordings/`). It stays afterwards as the fixed input for tests and speed measurements.
+
+### Measured on the M3 Pro (2026-12-31)
+
+The Rust + Swift split was the starting recommendation; this is the test that confirmed it. One frame at 120 frames a second lasts 8.3 ms.
+
+| What | Inside the core | Swift ↔ Rust across the boundary |
+|---|---|---|
+| Half a sentence → first content | 0.02 ms | 0.3 ms |
+| Tap a task → screen updated | 0.02 ms | 0.07 ms |
+| Pull back → screen restored | 0.02 ms | not measured |
+| A whole model turn, with the model's own waiting removed | 0.09 ms | 0.16 ms |
+| Starting the core from nothing | | 8.5 ms |
+
+Medians. The worst tap across the boundary in 2,000 was 0.3 ms. Keeping the two programs separate costs under 1% of one frame, so there is no reason to weld them together.
+
+What these numbers do **not** include: the model's thinking time, speech recognition, and drawing. Those will dominate what you feel, and are measured when they exist. Run the measurements again with `core/target/release/luna-core bench` and `bench/pipe.swift`.
+
+### Not built yet
+
+- The real model client (needs a key), speech, and the Swift face.
+- Saving to disk: the journal and the made-up data live in memory and vanish when the core stops.
+- Outside services. Only three made-up capabilities exist: calendar, tasks, mail. "Sending" mail adds to a list in memory; nothing leaves the machine.
+- A face that stops reading can stall the core. The core needs to hand its events to a separate writer before a real face attaches.
+
+## Decisions made
+
+- **2026-12-31: the look and the form are Horizon.** Luna is a layer of light over the Mac, not an app you go to. Two borrowings from the directions that were not chosen: content is typeset the way the Ink prototype sets it, so drafts and tables read well; and gloss is kept for the few things you actually press. Abhinav's words: "horizon is pretty good but will of course need refinements as we go." The other two prototypes stay in `design/` as reference.
 
 ## Open decisions
 
-- **The look and the form.** Three directions are in `design/` as clickable prototypes: Horizon (Luna as a layer of light over the Mac), Ink (Luna as a typeset page), Glaze (Luna as glossy physical objects in depth). The choice is Abhinav's.
+- **A more original day view and hold.** The three tidy columns are clean but familiar, and the held email is a centred dialog at the moment you most need to feel in control. Both wait on the design critique.

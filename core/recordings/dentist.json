@@ -1,0 +1,14 @@
+{
+  "when": ["dentist", "friday"],
+  "steps": [
+    { "after_ms": 180, "call": { "verb": "presence.intent", "args": { "text": "Dentist → Fri 15 Jan", "soft": true } } },
+    { "after_ms": 20, "call": { "verb": "calendar.find", "args": { "query": "dentist" } } },
+    { "after_ms": 10, "call": { "verb": "calendar.free", "args": { "day": "2027-01-15", "minutes": 60 } } },
+    { "round": true },
+    { "after_ms": 260, "call": { "verb": "calendar.move", "args": { "id": "ev-dentist", "day": "2027-01-15", "time": "10:00" } } },
+    { "after_ms": 10, "call": { "verb": "presence.intent", "args": { "text": "Dentist → Fri 15 Jan, 10:00" } } },
+    { "round": true },
+    { "after_ms": 300, "call": { "verb": "mail.send", "args": { "to": "Brightsmile Dental <front-desk@brightsmile.example>", "subject": "Moving my Tuesday appointment", "body": "Hello,\n\nCould we move my appointment with Dr. Okafor from Tuesday 12 January at 14:30 to Friday 15 January at 10:00? If that slot has gone, any time on Friday morning works.\n\nThank you." } } },
+    { "round": true }
+  ]
+}

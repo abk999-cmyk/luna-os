@@ -18,7 +18,17 @@ Underneath, every capability (calendar, tasks, mail, files) is a headless module
 |---|---|
 | [`LUNA.md`](LUNA.md) | The one design document: what Luna is, how it should feel, how it is built. |
 | [`design/`](design/) | Clickable design prototypes. Open `design/index.html` in a browser. |
+| [`core/`](core/) | The headless core, in Rust: capabilities, the Stage, the undo journal, the loop. |
+| [`bench/`](bench/) | Speed measurements across the boundary between the core and a Swift face. |
+
+## Run it
+
+```bash
+cd core && cargo test                  # the promises, checked end to end
+cargo run --release -- bench           # how fast the core is by itself
+cargo run --release                    # the core as a process: JSON lines in, JSON lines out
+```
 
 ## Status
 
-Design stage. The prototypes play scripted flows with made-up data; nothing here talks to a model or to real accounts yet.
+The look is chosen (Horizon) and the core works on a made-up day: the day view appears on half a sentence, taps and undo update the screen without a model, and nothing irreversible happens without a yes. A recorded stream stands in for the model. There is no native face, no speech and no real account yet.
