@@ -72,8 +72,10 @@ pub enum Event {
     Mark { id: Option<String> },
     /// Luna's one-sentence reply.
     Say { text: String },
-    /// A message being written: its words so far. A `Hold` with the finished message follows.
+    /// Something being written: its words so far. It ends with a `Hold`, or with `Undrafted`.
     Draft { text: String },
+    /// Take the words of the `Draft` down: they are on a page now, or will never be finished.
+    Undrafted,
     /// Something went wrong, in words that say what to do next.
     Trouble { text: String },
     /// One line of the work trace. `ms` is how long the verb took, once it has finished.
@@ -181,6 +183,8 @@ pub struct Session {
     overtaken: bool,
     /// How many messages the model has written in this turn.
     written: usize,
+    /// The face is showing a `Draft`.
+    drafting: bool,
 }
 
 impl Session {
@@ -211,6 +215,7 @@ impl Session {
             held: 0,
             overtaken: false,
             written: 0,
+            drafting: false,
         };
         (session, rx)
     }
@@ -387,12 +392,13 @@ impl Session {
             _ => {}
         }
 
-        // Ask the model early, a few times a sentence at most, and never about a word or two.
+        // Ask the model early, but never about a word or two, and twice a sentence at most: each
+        // request may lead to searches that cost money.
         let worth_it = !understood.rest.is_empty() && worth_asking(heard);
         let paced = self.sentence.early_at.is_none_or(|at| at.elapsed() >= Duration::from_millis(350));
         let asked: Asked = (words(heard), understood, focus);
         let news = self.sentence.early.as_ref().is_none_or(|e| e.asked != asked);
-        if worth_it && news && paced && self.sentence.earlies < 4 && self.holds.is_empty() {
+        if worth_it && news && paced && self.sentence.earlies < 2 && self.holds.is_empty() {
             self.sentence.earlies += 1;
             self.sentence.early_at = Some(Instant::now());
             self.ask_model(heard, &asked.1, asked.2.as_deref());
@@ -558,6 +564,7 @@ impl Session {
             ModelEvent::Failed(text) => (self.emit)(Event::Trouble { text }),
             ModelEvent::Writing { verb, json } => {
                 if let Some(text) = self.caps.verb(&verb).and_then(|v| v.streams).and_then(|field| so_far(&json, field)) {
+                    self.drafting = true;
                     (self.emit)(Event::Draft { text });
                 }
             }
@@ -567,9 +574,6 @@ impl Session {
                     self.hold_written(Call { verb, args });
                 } else {
                     let outcome = if offered.is_some() { self.exec(&verb, &args) } else { Err(format!("There is no verb called {verb}.")) };
-                    if let Some(item) = args.get("id").and_then(Value::as_str) {
-                        self.focus = Some(item.into());
-                    }
                     self.batch.push(match outcome {
                         Ok((content, _)) => ToolResult { id, ok: true, content },
                         Err(why) => ToolResult { id, ok: false, content: Value::String(why) },
@@ -622,43 +626,53 @@ impl Session {
         };
         (self.emit)(Event::Trace { text: line, verb: Some(verb.into()), ms });
         let done = outcome?;
-        let shows = done.shows.and_then(|page| Some(Showing::Page(verb.split('.').next()?.into(), page)));
+        if let Some(id) = args.get("id").and_then(Value::as_str) {
+            self.focus = Some(id.into());
+        }
         if kind != Kind::Read {
             let undo = done.undo.map(|(verb, args)| Call { verb, args }).into_iter().collect();
             self.journal.record(Call { verb: verb.into(), args: args.clone() }, undo);
             self.label = Some(done.summary.clone());
+            self.focus = done.shows.clone().or(self.focus.take()); // "it" is now the page that changed
         }
-        if shows.is_some() {
-            self.showing = shows;
-        }
+        let page = done.shows.map(|name| page_of(verb, name));
+        let arrived = page.is_some();
+        self.showing = page.or(self.showing.take());
         self.refresh();
+        if arrived {
+            self.undraft();
+        }
         Ok((done.result, done.summary))
     }
 
-    /// Runs one verb as a moment of its own.
+    /// Runs one verb for the person, who is told if it fails.
+    fn attempt(&mut self, verb: &str, args: Value) -> bool {
+        let outcome = self.exec(verb, &args);
+        if let Err(why) = &outcome {
+            (self.emit)(Event::Trouble { text: why.clone() });
+        }
+        outcome.is_ok()
+    }
+
+    /// Makes one change as a moment of its own, apart from anything the model is in the middle of.
     fn act(&mut self, verb: &str, args: Value) -> bool {
-        let ok = match self.exec(verb, &args) {
-            Ok(_) => true,
-            Err(why) => {
-                (self.emit)(Event::Trouble { text: why });
-                false
-            }
-        };
+        self.commit(false);
+        let ok = self.attempt(verb, args);
         self.commit(false);
         ok
     }
 
     fn touch(&mut self, verb: String, args: Value) {
-        if self.caps.verb(&verb).is_some_and(|v| v.kind == Kind::Irreversible) {
-            let held = self.held(Call { verb, args }, None);
-            self.holds.push_back(held);
-            self.show_hold();
-            return self.rest(State::Hold);
+        match self.caps.verb(&verb).map(|v| v.kind) {
+            Some(Kind::Irreversible) => {
+                let held = self.held(Call { verb, args }, None);
+                self.holds.push_back(held);
+                self.show_hold();
+                self.rest(State::Hold);
+            }
+            Some(Kind::Change) => drop(self.act(&verb, args)),
+            _ => drop(self.attempt(&verb, args)),
         }
-        if let Some(item) = args.get("id").and_then(Value::as_str) {
-            self.focus = Some(item.into());
-        }
-        self.act(&verb, args);
     }
 
     fn commit(&mut self, sent: bool) {
@@ -701,6 +715,7 @@ impl Session {
         let shown = self.holds.front().and_then(|held| Some((held.id, self.caps.preview(&held.call.verb, &held.call.args)?)));
         if let Some((id, hold)) = shown {
             (self.emit)(Event::Hold { id, hold, more: self.holds.len() - 1 });
+            self.drafting = false;
         }
     }
 
@@ -769,9 +784,14 @@ impl Session {
 
     fn back(&mut self) {
         self.cut();
+        let mut page = None;
+        let pulled = self.journal.back(|call| replay(&mut self.caps, call, &mut page));
+        self.replayed(page);
+        if let Some(Err(why)) = pulled {
+            return self.not_replayed(why);
+        }
         self.drop_holds(|held| held.corrects.is_none()); // a message about a change that is going away goes with it
-        let Some(pulled) = self.journal.back() else { return self.rest(State::Idle) };
-        self.replay(&pulled.undo);
+        let Some(Ok(pulled)) = pulled else { return self.rest(State::Idle) };
         self.told("Undone", pulled.label);
         // Something already sent cannot be pulled back, so offer to put it right.
         for sent in pulled.out_of_date {
@@ -786,19 +806,33 @@ impl Session {
 
     fn forward(&mut self) {
         self.cut();
-        if let Some((id, label, calls)) = self.journal.forward() {
-            self.drop_holds(|held| held.corrects == Some(id)); // the message it was to put right is true again
-            self.replay(&calls);
-            self.told("Done again", label);
+        let mut page = None;
+        let brought = self.journal.forward(|call| replay(&mut self.caps, call, &mut page));
+        self.replayed(page);
+        match brought {
+            Some(Err(why)) => return self.not_replayed(why),
+            Some(Ok((id, label))) => {
+                self.drop_holds(|held| held.corrects == Some(id)); // the message it was to put right is true again
+                self.told("Done again", label);
+            }
+            None => {}
         }
         self.rest(State::Done);
     }
 
-    fn replay(&mut self, calls: &[Call]) {
-        for call in calls {
-            let _ = self.caps.call(&call.verb, &call.args);
+    /// Brings the screen up to date after undo or redo, with the page that changed if there is one.
+    fn replayed(&mut self, page: Option<Showing>) {
+        if let Some(Showing::Page(_, name)) = &page {
+            self.focus = Some(name.clone());
         }
+        self.showing = page.or(self.showing.take());
         self.refresh();
+    }
+
+    fn not_replayed(&mut self, why: String) {
+        (self.emit)(Event::Trouble { text: why });
+        (self.emit)(Event::Moments { list: self.journal.view() });
+        self.rest(State::Done);
     }
 
     fn told(&mut self, word: &str, label: String) {
@@ -823,7 +857,14 @@ impl Session {
         self.results = None; // the model's thread wakes, finds nobody listening, and ends
         self.batch.clear();
         self.sentence.early = None;
+        self.undraft();
         self.commit(false);
+    }
+
+    fn undraft(&mut self) {
+        if std::mem::take(&mut self.drafting) {
+            (self.emit)(Event::Undrafted);
+        }
     }
 
     /// Takes down a guess and puts back what was there before the sentence began.
@@ -874,6 +915,18 @@ impl Session {
             }
         }
     }
+}
+
+/// The page a verb puts up belongs to the verb's own capability.
+fn page_of(verb: &str, name: String) -> Showing {
+    Showing::Page(verb.split('.').next().unwrap_or_default().into(), name)
+}
+
+/// Makes one call of an undo or a redo, and notes the page it shows.
+fn replay(caps: &mut Registry, call: &Call, page: &mut Option<Showing>) -> Result<(), String> {
+    let done = caps.call(&call.verb, &call.args)?;
+    *page = done.shows.map(|name| page_of(&call.verb, name)).or(page.take());
+    Ok(())
 }
 
 fn task_title(caps: &mut Registry, id: &str) -> String {

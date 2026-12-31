@@ -278,6 +278,70 @@ fn an_answer_that_names_a_message_counts_only_for_that_one() {
     assert_eq!((rig.session.state(), rig.sent()), (State::Done, 2));
 }
 
+/// Answers each request with the next list of events, and keeps what it was told.
+#[derive(Default)]
+struct Script {
+    answers: Mutex<std::collections::VecDeque<Vec<ModelEvent>>>,
+    heard: Arc<Mutex<Vec<String>>>,
+}
+impl Model for Script {
+    fn run(&self, request: Request, emit: &dyn Fn(ModelEvent) -> bool, results: &Receiver<Vec<ToolResult>>) {
+        self.heard.lock().unwrap().push(request.context);
+        for event in self.answers.lock().unwrap().pop_front().unwrap_or_default() {
+            let waits = event == ModelEvent::Round;
+            if !emit(event) || (waits && results.recv().is_err()) {
+                return;
+            }
+        }
+        emit(ModelEvent::End);
+    }
+}
+
+#[test]
+fn a_piece_takes_over_from_its_draft_becomes_it_and_comes_back_with_redo() {
+    let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+    let write = json!({ "title": "Launch note", "text": "We launch on Monday." });
+    let written = vec![ModelEvent::Writing { verb: "writing.write".into(), json: write.to_string() }, ModelEvent::Call { id: "1".into(), verb: "writing.write".into(), args: write }, ModelEvent::Round];
+    let mut rig = Rig::with(Script { answers: Mutex::new([written].into()), heard: heard.clone() });
+    rig.say("When is the dentist?");
+    let events = rig.say("Write a note to the team about the launch");
+    let at = |wanted: fn(&Event) -> bool| events.iter().position(wanted).unwrap();
+    assert!(at(|e| matches!(e, Event::Draft { .. })) < at(|e| matches!(e, Event::Patch { .. })) && at(|e| matches!(e, Event::Patch { .. })) < at(|e| matches!(e, Event::Undrafted)));
+    assert_eq!(rig.prop("page", "title"), "Launch note");
+
+    rig.say("Move it to Friday");
+    assert!(heard.lock().unwrap().last().unwrap().contains("\"It\" most likely means [w-3]"), "the note, not the dentist");
+
+    rig.send(Command::Back);
+    assert!(rig.session.stage().is_empty());
+    rig.say("What's on my plate today?");
+    rig.send(Command::Forward);
+    assert_eq!(rig.prop("page", "title"), "Launch note");
+}
+
+#[test]
+fn half_a_sentence_asks_the_model_twice_at_most() {
+    let script = Script::default();
+    let heard = script.heard.clone();
+    let mut rig = Rig::with(script);
+    for more in ["", " to", " to Porto", " to Porto by train", " to Porto by train on Sunday"] {
+        rig.half(&format!("How long does it take from Lisbon{more}"));
+        std::thread::sleep(Duration::from_millis(360));
+    }
+    assert_eq!(heard.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn a_message_to_someone_else_is_the_one_the_next_yes_sends() {
+    let to_maya = ModelEvent::Call { id: "1".into(), verb: "mail.send".into(), args: json!({ "to": "Maya", "subject": "Friday", "body": "Is Friday good?" }) };
+    let mut rig = Rig::with(Script { answers: Mutex::new([vec![to_maya, ModelEvent::Round]].into()), ..Script::default() });
+    rig.send(Command::Touch { verb: "mail.send".into(), args: json!({ "to": "Sam", "subject": "Friday", "body": "Is Friday good?" }) });
+    assert_eq!(hold(&rig.say("Send it to Maya instead")).unwrap().0, "Maya Chen <maya@studio.example>");
+    let sent = rig.say("Send it");
+    assert_eq!(moments(&sent).last().unwrap().0, "Sent to Maya Chen");
+    assert_eq!((hold(&sent).unwrap().0.as_str(), rig.sent()), ("Sam", 1), "Sam's was never answered, so it still waits");
+}
+
 #[test]
 fn a_no_to_lunas_own_question_keeps_the_message() {
     let mut rig = Rig::new();
@@ -391,5 +455,6 @@ fn the_wire_format_is_plain_json_lines() {
     assert_eq!(serde_json::from_str::<Command>(r#"{"c":"answer","yes":true}"#).unwrap(), Command::Answer { yes: true, id: None });
     let patch = Patch::Put { id: "a".into(), kind: "row".into(), props: json!({ "title": "Hi" }).as_object().unwrap().clone(), parent: Some("day".into()), at: Some(0) };
     assert_eq!(serde_json::to_value(Event::Patch { patch }).unwrap(), json!({ "e": "patch", "patch": { "op": "put", "id": "a", "kind": "row", "props": { "title": "Hi" }, "in": "day", "at": 0 } }));
+    assert_eq!(serde_json::to_value(Event::Undrafted).unwrap(), json!({ "e": "undrafted" }));
     assert_eq!(serde_json::to_value(Event::State { state: State::Hold }).unwrap(), json!({ "e": "state", "state": "hold" }));
 }

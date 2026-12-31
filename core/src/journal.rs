@@ -1,7 +1,8 @@
 //! Time: everything Luna changed, as moments that can be pulled back and brought forward.
 //!
-//! The journal only keeps the record. It hands back the calls to make and the session makes
-//! them, so undo runs through exactly the same doors as the original act.
+//! The journal only keeps the record. The session makes the calls it asks for, so undo runs
+//! through exactly the same doors as the original act, and a moment counts as undone only if
+//! they worked.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -39,7 +40,6 @@ pub struct MomentView {
 pub struct Pulled {
     pub id: u64,
     pub label: String,
-    pub undo: Vec<Call>,
     /// What was sent because of this moment and is now out of date.
     pub out_of_date: Vec<Call>,
 }
@@ -86,18 +86,26 @@ impl Journal {
         }
     }
 
-    /// Pulls back the latest moment that can be pulled back.
-    pub fn back(&mut self) -> Option<Pulled> {
+    /// Pulls back the latest moment that can be pulled back. One that turns out not to be
+    /// stands from then on, so that it does not block the ones before it.
+    pub fn back(&mut self, make: impl FnMut(&Call) -> Result<(), String>) -> Option<Result<Pulled, String>> {
         let m = self.moments.iter_mut().rfind(|m| m.on && !m.locked)?;
+        if let Err(why) = m.undo.iter().try_for_each(make) {
+            m.locked = true;
+            return Some(Err(format!("I could not undo “{}”. {why}", m.label)));
+        }
         m.on = false;
-        Some(Pulled { id: m.id, label: m.label.clone(), undo: m.undo.clone(), out_of_date: m.sent.clone() })
+        Some(Ok(Pulled { id: m.id, label: m.label.clone(), out_of_date: m.sent.clone() }))
     }
 
-    /// Brings forward the earliest moment that was pulled back.
-    pub fn forward(&mut self) -> Option<(u64, String, Vec<Call>)> {
+    /// Brings forward the earliest moment that was pulled back, and says which it was.
+    pub fn forward(&mut self, make: impl FnMut(&Call) -> Result<(), String>) -> Option<Result<(u64, String), String>> {
         let m = self.moments.iter_mut().find(|m| !m.on)?;
+        if let Err(why) = m.did.iter().try_for_each(make) {
+            return Some(Err(format!("I could not do “{}” again. {why}", m.label)));
+        }
         m.on = true;
-        Some((m.id, m.label.clone(), m.did.clone()))
+        Some(Ok((m.id, m.label.clone())))
     }
 
     /// The most recent moments, oldest first. The face draws the near past, not all of history,
@@ -126,17 +134,29 @@ mod tests {
         assert!(j.commit("sent", true));
     }
 
+    /// Pulls back, and returns what that was and the calls it made.
+    fn back(j: &mut Journal) -> Option<(Pulled, Vec<Call>)> {
+        let mut made = Vec::new();
+        let pulled = j.back(|call| Ok(made.push(call.clone())))?.unwrap();
+        Some((pulled, made))
+    }
+    fn forward(j: &mut Journal) -> Option<(String, Vec<Call>)> {
+        let mut made = Vec::new();
+        let (_, label) = j.forward(|call| Ok(made.push(call.clone())))?.unwrap();
+        Some((label, made))
+    }
+
     #[test]
     fn back_and_forward_walk_the_moments_in_order() {
         let mut j = Journal::default();
         act(&mut j, "one", 1);
         act(&mut j, "two", 2);
-        assert_eq!(j.back().unwrap().undo, [call(-2)]);
-        assert_eq!(j.back().unwrap().undo, [call(-1)]);
-        assert_eq!(j.back(), None);
-        assert_eq!(j.forward(), Some((1, "one".into(), vec![call(1)])));
-        assert_eq!(j.forward(), Some((2, "two".into(), vec![call(2)])));
-        assert_eq!(j.forward(), None);
+        assert_eq!(back(&mut j).unwrap().1, [call(-2)]);
+        assert_eq!(back(&mut j).unwrap().1, [call(-1)]);
+        assert_eq!(back(&mut j), None);
+        assert_eq!(forward(&mut j), Some(("one".into(), vec![call(1)])));
+        assert_eq!(forward(&mut j), Some(("two".into(), vec![call(2)])));
+        assert_eq!(forward(&mut j), None);
     }
 
     #[test]
@@ -145,7 +165,7 @@ mod tests {
         j.record(call(1), vec![call(-1)]);
         j.record(call(2), vec![call(-2)]);
         j.commit("both", false);
-        assert_eq!(j.back().unwrap().undo, [call(-2), call(-1)]);
+        assert_eq!(back(&mut j).unwrap().1, [call(-2), call(-1)]);
     }
 
     #[test]
@@ -153,11 +173,23 @@ mod tests {
         let mut j = Journal::default();
         act(&mut j, "one", 1);
         act(&mut j, "two", 2);
-        j.back();
+        back(&mut j);
         assert!(!j.commit("nothing happened", false));
         act(&mut j, "three", 3);
         assert_eq!(j.view().into_iter().map(|m| m.label).collect::<Vec<_>>(), ["one", "three"]);
-        assert_eq!(j.forward(), None);
+        assert_eq!(forward(&mut j), None);
+    }
+
+    #[test]
+    fn a_moment_that_cannot_be_undone_stands_and_does_not_block_the_rest() {
+        let mut j = Journal::default();
+        act(&mut j, "one", 1);
+        act(&mut j, "two", 2);
+        assert_eq!(j.back(|_| Err("It is gone.".into())), Some(Err("I could not undo “two”. It is gone.".into())));
+        assert!(j.view()[1].on && j.view()[1].locked);
+        assert_eq!(back(&mut j).unwrap().0.label, "one");
+        assert!(j.forward(|_| Err("It is gone.".into())).unwrap().is_err());
+        assert_eq!(forward(&mut j).unwrap().0, "one", "a failed redo can be tried again");
     }
 
     #[test]
@@ -171,10 +203,10 @@ mod tests {
         send(&mut j, 9);
         j.sent_about("a", &call(9), call(0));
 
-        assert_eq!(j.back(), Some(Pulled { id: 2, label: "b".into(), undo: vec![], out_of_date: vec![] }));
-        assert_eq!(j.back(), Some(Pulled { id: 1, label: "a".into(), undo: vec![], out_of_date: vec![call(9)] }));
-        assert_eq!(j.back(), None, "the sent moment itself cannot be pulled back");
+        assert_eq!(back(&mut j).unwrap().0, Pulled { id: 2, label: "b".into(), out_of_date: vec![] });
+        assert_eq!(back(&mut j).unwrap().0, Pulled { id: 1, label: "a".into(), out_of_date: vec![call(9)] });
+        assert_eq!(back(&mut j), None, "the sent moment itself cannot be pulled back");
         assert!(j.view()[2].locked && j.view()[2].on);
-        assert_eq!(j.forward(), Some((1, "a".into(), vec![on("a"), call(0)])), "who was told is done again too");
+        assert_eq!(forward(&mut j), Some(("a".into(), vec![on("a"), call(0)])), "who was told is done again too");
     }
 }

@@ -91,12 +91,20 @@ struct Load {
     events: Vec<Entry>,
 }
 
-/// "14:30" as minutes into the day.
+/// "14:30" (or "9:30") as minutes into the day.
 fn clock(time: &str) -> Result<u32, String> {
     let bad = || format!("{time} is not a time like 14:30.");
     let (h, m) = time.split_once(':').ok_or_else(bad)?;
+    if h.is_empty() || h.len() > 2 || m.len() != 2 || !time.chars().all(|c| c.is_ascii_digit() || c == ':') {
+        return Err(bad());
+    }
     let (h, m) = (h.parse::<u32>().map_err(|_| bad())?, m.parse::<u32>().map_err(|_| bad())?);
     if h < 24 && m < 60 { Ok(h * 60 + m) } else { Err(bad()) }
+}
+
+/// The one way a time is kept, so that times sort and compare as text.
+fn written(minutes: u32) -> String {
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
 fn label(day: &str) -> Result<String, String> {
@@ -175,7 +183,7 @@ impl Calendar {
     /// The free slot nearest to `near`, on the half hour between 09:00 and 17:00.
     fn free(&self, id: &str, day: &str, minutes: u32, near: u32) -> Option<String> {
         let slots = (9 * 60..=(17 * 60u32).saturating_sub(minutes)).step_by(30).filter(|start| self.clash(id, day, *start, minutes).is_none());
-        slots.min_by_key(|start| start.abs_diff(near)).map(|s| format!("{:02}:{:02}", s / 60, s % 60))
+        slots.min_by_key(|start| start.abs_diff(near)).map(written)
     }
 }
 
@@ -236,11 +244,11 @@ impl Capability for Calendar {
                 let e = self.entries.iter().find(|e| e.id == a.id).ok_or_else(|| format!("No event has the id {}.", a.id))?;
                 let day = a.day.unwrap_or_else(|| e.day.clone());
                 label(&day)?;
-                let wanted = a.time.as_deref().unwrap_or(&e.time);
-                let clash = self.clash(&e.id, &day, clock(wanted)?, e.minutes);
+                let wanted = clock(a.time.as_deref().unwrap_or(&e.time))?;
+                let clash = self.clash(&e.id, &day, wanted, e.minutes);
                 let time = match (&a.time, clash) {
-                    (None, Some(_)) => self.free(&e.id, &day, e.minutes, clock(wanted)?).ok_or_else(|| "That day has no free slot.".to_string())?,
-                    _ => wanted.to_string(),
+                    (None, Some(_)) => self.free(&e.id, &day, e.minutes, wanted).ok_or_else(|| "That day has no free slot.".to_string())?,
+                    _ => written(wanted),
                 };
                 let clash = a.time.and(clash).map(|c| c.title.clone());
                 Ok(Outcome::new("", json!({ "id": e.id, "title": e.title, "with": e.with, "from_day": e.day, "from_time": e.time, "day": day, "time": time, "clash": clash })))
@@ -248,13 +256,15 @@ impl Capability for Calendar {
             "move" => {
                 let a: Move = input(args)?;
                 let day = label(&a.day)?;
-                clock(&a.time)?;
+                let time = written(clock(&a.time)?);
                 let entry = self.entry(&a.id)?;
                 let undo = json!({ "id": a.id, "day": entry.day, "time": entry.time, "asking": entry.asking });
                 // an event already waiting on someone keeps its original slot as the one it would return to
                 let (was_day, was_time) = entry.asking.take().map_or_else(|| (entry.day.clone(), entry.time.clone()), |old| (old.was_day, old.was_time));
-                entry.asking = entry.with.clone().map(|who| Asking { who, asked: false, was_day, was_time });
-                (entry.day, entry.time) = (a.day, a.time);
+                (entry.day, entry.time) = (a.day, time);
+                // back in that slot, there is nothing to ask
+                let moved = (&was_day, &was_time) != (&entry.day, &entry.time);
+                entry.asking = entry.with.clone().filter(|_| moved).map(|who| Asking { who, asked: false, was_day, was_time });
                 Ok(Outcome::new(format!("{} → {day} {}", entry.title, entry.time), json!(entry)).undo("calendar.restore", undo))
             }
             "restore" => {
@@ -279,10 +289,10 @@ impl Capability for Calendar {
                 Ok(Outcome::new("", Value::Null))
             }
             "load" => {
-                let a: Load = input(args)?;
-                for e in &a.events {
+                let mut a: Load = input(args)?;
+                for e in &mut a.events {
                     label(&e.day)?;
-                    clock(&e.time)?;
+                    e.time = written(clock(&e.time)?);
                 }
                 self.entries = a.events;
                 Ok(Outcome::new(format!("{} events copied", self.entries.len()), Value::Null))

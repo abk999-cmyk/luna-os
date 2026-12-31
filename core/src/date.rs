@@ -8,7 +8,11 @@ const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "Jun
 pub struct Date(i64);
 
 impl Date {
+    /// Only a real day, written exactly like "2027-01-12".
     pub fn parse(s: &str) -> Option<Date> {
+        if s.len() != 10 {
+            return None;
+        }
         let mut parts = s.split('-').map(|p| p.parse::<i64>().ok());
         let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
         if parts.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
@@ -18,7 +22,7 @@ impl Date {
         let (era, yoe) = (y.div_euclid(400), y.rem_euclid(400));
         let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
         let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-        Some(Date(era * 146_097 + doe - 719_468))
+        Some(Date(era * 146_097 + doe - 719_468)).filter(|date| date.iso() == s) // 30 February would come out as 2 March
     }
 
     fn ymd(self) -> (i64, usize, i64) {
@@ -120,7 +124,7 @@ mod tests {
 
     #[test]
     fn rejects_what_is_not_a_date() {
-        for bad in ["", "2027-13-01", "2027-01", "2027-01-12-01", "tomorrow"] {
+        for bad in ["", "2027-13-01", "2027-01", "2027-01-12-01", "tomorrow", "2027-1-15", "2027-02-30", "2027-01-1", "+027-01-01", "999999999999999-01-01"] {
             assert_eq!(Date::parse(bad), None, "{bad}");
         }
     }

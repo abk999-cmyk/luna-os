@@ -1,9 +1,8 @@
 //! Attempts to break Luna's promises.
 //!
-//! The first half holds: attacks that failed, kept so they go on failing. The second half is
-//! marked `#[ignore = "break: ..."]`: each test states a promise that is false today. To fix
-//! one, make it pass and take the mark off. To see them all fail:
-//! `cargo test --test breaks -- --ignored`
+//! The first half are attacks that failed, kept so they go on failing. The second half are
+//! breaks that were real once and are fixed. A new one goes there marked
+//! `#[ignore = "break: ..."]` until it passes: `cargo test --test breaks -- --ignored`
 
 use luna_core::model::{Model, ModelEvent, Request, ToolResult};
 use luna_core::session::{Command, Event, Input, Session, State};
@@ -129,6 +128,7 @@ impl Rig {
                 Event::Hold { hold, .. } => (self.face.hold, self.face.draft) = (Some((hold.fields[0].1.clone(), hold.body.join("\n\n"))), None),
                 Event::Held { .. } => (self.face.hold, self.face.draft) = (None, None),
                 Event::Draft { text } => self.face.draft = Some(text.clone()),
+                Event::Undrafted => self.face.draft = None,
                 Event::Moments { list } => self.face.moments = list.iter().filter(|m| m.on).map(|m| m.label.clone()).collect(),
                 _ => {}
             }
@@ -644,7 +644,6 @@ fn redo_remembers_who_was_asked() {
 }
 
 #[test]
-#[ignore = "break: a tap while the model works swallows the model's change into its own moment"]
 fn a_tap_while_luna_works_is_a_moment_of_its_own() {
     let mut rig = Rig::scripted(vec![vec![moved("ev-gym", FRIDAY, "10:00"), ModelEvent::Round]]);
     rig.put(Input::Command(hear("Find a better time for the gym", true, None)));
@@ -679,7 +678,6 @@ fn an_unrelated_message_does_not_count_as_asking() {
 }
 
 #[test]
-#[ignore = "break: an event put back in its own slot still says it is waiting on someone"]
 fn an_event_back_where_it_was_waits_on_nobody() {
     let mut rig = Rig::quiet();
     rig.say("What's on today?");
@@ -689,7 +687,6 @@ fn an_event_back_where_it_was_waits_on_nobody() {
 }
 
 #[test]
-#[ignore = "break: a move to 2027-1-15 or 30 February is accepted and the event vanishes from every day"]
 fn a_moved_event_is_on_the_day_it_moved_to() {
     // the model writes these dates; each must be refused, or land where it says
     for (day, time) in [("2027-1-15", "10:00"), ("2027-02-30", "10:00"), (FRIDAY, "9:30")] {
@@ -750,7 +747,6 @@ fn an_answer_to_nothing_does_not_strand_luna() {
 }
 
 #[test]
-#[ignore = "break: a half-written message stays on screen after it is cut off"]
 fn a_message_cut_off_while_being_written_is_taken_down() {
     let writing = ModelEvent::Writing { verb: "mail.send".into(), json: r#"{"to":"Maya","body":"Hello, cou"#.into() };
     let mut rig = Rig::scripted(vec![vec![writing, ModelEvent::Round]]);

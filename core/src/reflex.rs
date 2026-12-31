@@ -223,6 +223,7 @@ fn destination(mut said: &[&str], today: Date, evening: bool) -> Option<(Option<
         said = rest;
         let next = rest.first().copied();
         match *word {
+            "to" if (on.is_some() || at.is_some()) && !turned => return None, // "at three to Friday": which is where it goes?
             "to" | "at" if next.is_some() => led = true,
             "on" if next.is_some() => led = false,
             // "for Friday", but not "for two"
@@ -343,6 +344,7 @@ mod tests {
             "The invoice, is it done",
             "Move the Thursday dentist to Friday",
             "Move the dentist to seven",
+            "Move the dentist at three to Friday",
             "Move the dentist to Friday at",
             "Move the dentist to Friday and tell them, no, don't",
             "Undo that and tell them",
