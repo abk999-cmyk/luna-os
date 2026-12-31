@@ -1,0 +1,195 @@
+/* Ink: Luna is a page.
+   Answers are typeset straight onto bright paper: no cards, no shadows, hairlines and type do the work.
+   Presence is one glossy drop of ink at the foot of the page. The margin keeps time. */
+@property --d1 { syntax: "<color>"; inherits: true; initial-value: #9fb0ff; }
+@property --d2 { syntax: "<color>"; inherits: true; initial-value: #2440ff; }
+@property --d3 { syntax: "<color>"; inherits: true; initial-value: #08157a; }
+
+.face-ink {
+  --paper: #f7f7f2;
+  --ink: #0f1218;
+  --grey: #5d6270;
+  --pale: #9a9eaa;
+  --hair: rgba(15, 18, 24, .16);
+  --cobalt: #2440ff;
+  --vermilion: #f2411a;
+  --serif: Fraunces, "Iowan Old Style", "Charter", Georgia, serif;
+  --sans: "Instrument Sans", "Avenir Next", "Helvetica Neue", Arial, sans-serif;
+  --d1: #9fb0ff; --d2: #2440ff; --d3: #08157a;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: clamp(12px, .62vw + .62vh, 17px);
+  -webkit-font-smoothing: antialiased;
+  cursor: default;
+  transition: --d1 .5s, --d2 .5s, --d3 .5s;
+}
+.face-ink[data-state="hold"] { --d1: #ffc2a8; --d2: #f2411a; --d3: #8a1600; }
+
+.face-ink .page { position: absolute; inset: 0 0 7.6em 0; display: grid; grid-template-columns: 10.5em 1fr; column-gap: 2.6em; padding: 3em 4em 0;
+  transition: opacity .35s, filter .35s, transform .6s var(--settle); }
+.face-ink[data-state="hold"] .page { opacity: .3; filter: blur(2px); transform: scale(.985); pointer-events: none; }
+
+/* The margin: time, kept like a ledger */
+.face-ink .rail { display: flex; flex-direction: column; gap: 1.1em; padding-top: .25em; }
+.face-ink .rail .mast { font-family: var(--serif); font-size: 1.5em; font-weight: 500; letter-spacing: -.02em; font-style: italic; }
+.face-ink .rail .cap { font-size: .68em; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; color: var(--pale); padding-top: 1.1em; border-top: 1px solid var(--ink); }
+.face-ink .ledger { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.face-ink .ledger.nudge { animation: ink-nudge .45s var(--spring); }
+@keyframes ink-nudge { 30% { transform: translateY(calc(var(--dir) * .6em)); } }
+.face-ink .entry { display: grid; grid-template-columns: .8em 1fr; column-gap: .5em; align-items: baseline; width: 100%; padding: .5em 0; text-align: left;
+  font: inherit; color: var(--ink); background: none; border: 0; border-bottom: 1px solid var(--hair); cursor: pointer; }
+.face-ink .entry .pip { width: .5em; height: .5em; border-radius: 50%; background: var(--ink); transform: translateY(-.08em); transition: background .2s, transform .5s var(--spring); }
+.face-ink .entry.cur .pip { background: var(--cobalt); transform: translateY(-.08em) scale(1.35); }
+.face-ink .entry .lab { font-size: .88em; font-weight: 500; line-height: 1.25; }
+.face-ink .entry time { grid-column: 2; font-family: var(--mono); font-size: .7em; color: var(--pale); }
+.face-ink .entry:hover .lab { color: var(--cobalt); }
+.face-ink .entry.off .lab { color: var(--pale); text-decoration: line-through; }
+.face-ink .entry.off .pip { background: transparent; box-shadow: inset 0 0 0 1px var(--pale); }
+.face-ink .entry.locked .pip { border-radius: 0; background: var(--vermilion); }
+.face-ink .entry.n-new { animation: ink-entry .5s var(--settle) both; }
+@keyframes ink-entry { from { opacity: 0; transform: translateX(-.6em); } }
+.face-ink .rail .none { font-family: var(--serif); font-style: italic; font-size: .9em; color: var(--pale); }
+
+/* The Stage: a typeset page */
+.face-ink .stage { position: relative; min-width: 0; }
+.face-ink .greet { position: absolute; left: 0; top: 14vh; transition: opacity .4s, transform .6s var(--settle); }
+.face-ink .greet h1 { margin: 0; font-family: var(--serif); font-size: 5.4em; font-weight: 350; line-height: .98; letter-spacing: -.035em; }
+.face-ink .greet h1 i { font-weight: 300; }
+.face-ink .greet p { margin: 1.4em 0 0; max-width: 30em; font-size: 1.05em; line-height: 1.5; color: var(--grey); }
+.face-ink:has(.obj) .greet { opacity: 0; transform: translateY(-1em); pointer-events: none; }
+
+.face-ink .obj { max-width: 62em; }
+.face-ink .obj.n-enter { animation: ink-in .5s ease both; }
+.face-ink .obj.n-exit { animation: ink-out .35s ease-in both; position: absolute; inset: 0 0 auto 0; }
+@keyframes ink-in { from { opacity: 0; } }
+@keyframes ink-out { to { opacity: 0; transform: translateY(-.8em); } }
+.face-ink .kicker { display: flex; align-items: center; gap: 1em; font-size: .7em; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; }
+.face-ink .kicker::after { content: ""; flex: 1; height: 1px; background: var(--ink); transform-origin: left; animation: ink-rule .7s var(--settle) both; }
+@keyframes ink-rule { from { transform: scaleX(0); } }
+.face-ink .obj-body { display: grid; grid-template-columns: 1.15fr 1fr 1.05fr; column-gap: 2.6em; margin-top: 1.3em; }
+.face-ink .lede { grid-column: 1 / -1; margin: 0 0 .55em; max-width: 21em; font-family: var(--serif); font-size: 3.15em; font-weight: 350; line-height: 1.04; letter-spacing: -.028em; text-wrap: balance; }
+.face-ink .lede .lead { font-style: italic; font-weight: 300; }
+.face-ink .lede span.w { display: inline-block; white-space: pre; animation: ink-word .45s var(--settle) both; animation-delay: calc(var(--i) * 24ms); }
+@keyframes ink-word { from { opacity: 0; transform: translateY(.22em); } }
+
+.face-ink .week { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(5, 1fr); column-gap: 1em; margin-bottom: 2em; }
+.face-ink .week.n-enter { animation: ink-in .5s ease both; }
+.face-ink .day { display: flex; align-items: baseline; gap: .5em; padding-top: .6em; border-top: 1px solid var(--hair); min-height: 1.9em; }
+.face-ink .day.today { border-top: 2px solid var(--ink); padding-top: calc(.6em - 1px); }
+.face-ink .day .d { font-size: .68em; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--pale); }
+.face-ink .day .n { font-family: var(--serif); font-size: 1.25em; font-variant-numeric: lining-nums; color: var(--grey); }
+.face-ink .day.today .d, .face-ink .day.today .n { color: var(--ink); }
+.face-ink .marks { display: flex; gap: .3em; margin-left: .2em; transform: translateY(-.12em); }
+.face-ink .mark { width: .44em; height: .44em; border-radius: 50%; background: var(--pale); }
+.face-ink .day.today .mark { background: var(--ink); }
+.face-ink .mark.hot { background: var(--cobalt); box-shadow: 0 0 0 .14em rgba(36, 64, 255, .18); }
+
+.face-ink .sec h3 { margin: 0; padding: .7em 0 .5em; border-top: 1px solid var(--ink); font-size: .68em; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; }
+.face-ink .sec.n-enter { animation: ink-in .4s ease both; }
+.face-ink .row { position: relative; display: grid; align-items: baseline; column-gap: .9em; width: 100%; box-sizing: border-box; padding: .55em 0; text-align: left;
+  font: inherit; color: inherit; background: none; border: 0; border-bottom: 1px solid var(--hair); }
+.face-ink .row.n-enter > * { animation: ink-word .4s var(--settle) both; }
+.face-ink .row .ttl { font-size: 1.04em; font-weight: 500; letter-spacing: -.008em; justify-self: start;
+  background: linear-gradient(rgba(36, 64, 255, .2), rgba(36, 64, 255, .2)) no-repeat 0 88% / 0% .42em; transition: background-size .35s var(--settle); }
+.face-ink .row .meta { grid-column: 2; margin-top: .1em; font-family: var(--serif); font-style: italic; font-size: .92em; color: var(--grey); }
+.face-ink .event { grid-template-columns: 3.1em 1fr; }
+.face-ink .event .t { font-family: var(--mono); font-size: .8em; color: var(--grey); font-variant-numeric: tabular-nums; }
+.face-ink .row.marked .ttl, .face-ink .event:hover .ttl { background-size: 100% .42em; }
+.face-ink .event:hover .ttl { background-image: linear-gradient(rgba(15, 18, 24, .1), rgba(15, 18, 24, .1)); }
+.face-ink .row.marked .ttl { background-image: linear-gradient(rgba(36, 64, 255, .24), rgba(36, 64, 255, .24)); }
+/* a row that is leaving is struck through first, the way you would cross it out */
+.face-ink .row::after { content: ""; position: absolute; left: 0; top: 1.15em; height: 1.5px; width: 0; background: var(--ink); }
+.face-ink .row.n-exit::after { width: 100%; transition: width .26s cubic-bezier(.3, 0, .2, 1); }
+.face-ink .row.n-exit { color: var(--pale); transition: color .2s .1s; }
+
+.face-ink .task { grid-template-columns: 1.15em 1fr; cursor: pointer; }
+.face-ink .task .box { position: relative; width: .92em; height: .92em; box-sizing: border-box; border: 1.5px solid var(--ink); border-radius: .14em; align-self: center; transition: transform .45s var(--spring), background .15s; }
+.face-ink .task:hover .box { background: rgba(15, 18, 24, .08); }
+.face-ink .task:active .box { transform: scale(.82); }
+.face-ink .task .box svg { position: absolute; left: -.12em; top: -.38em; width: 1.3em; height: 1.3em; overflow: visible; }
+.face-ink .task .box path { fill: none; stroke: var(--cobalt); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 30; stroke-dashoffset: 30; transition: stroke-dashoffset .28s cubic-bezier(.3, 0, .2, 1); }
+.face-ink .task.done .box path { stroke-dashoffset: 0; }
+.face-ink .task.done .ttl { color: var(--pale); text-decoration: line-through; }
+.face-ink .task .meta { font-style: normal; font-family: var(--sans); font-size: .7em; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--vermilion); }
+.face-ink .task.done .meta { color: var(--pale); }
+.face-ink .mail { grid-template-columns: 1fr; }
+.face-ink .mail .from { font-size: .68em; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--grey); }
+.face-ink .mail .ttl { font-family: var(--serif); font-style: italic; font-weight: 400; font-size: 1.14em; line-height: 1.2; margin-top: .15em; }
+
+/* The foot: the drop, your words, what Luna is doing */
+.face-ink .foot { position: absolute; inset: auto 0 0 0; height: 7.6em; display: flex; align-items: center; gap: 1.5em; padding: 0 4em; box-sizing: border-box; }
+.face-ink .foot::before { content: ""; position: absolute; left: 4em; right: 4em; top: 0; height: 1px; background: var(--hair); }
+.face-ink .drop { position: relative; flex: none; width: 3.5em; height: 3.5em; border: 0; padding: 0; border-radius: 50%; cursor: pointer;
+  background: radial-gradient(circle at 34% 27%, #fff 0 5%, var(--d1) 15%, var(--d2) 48%, var(--d3) 100%);
+  box-shadow: 0 .9em 1.1em -.55em color-mix(in srgb, var(--d2) 70%, transparent), inset 0 -.35em .6em -.2em color-mix(in srgb, var(--d1) 80%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--d3) 50%, transparent);
+  transform: scale(calc(1 + var(--amp, 0) * .22)); animation: ink-breathe 4.5s ease-in-out infinite; }
+.face-ink .drop::before { content: ""; position: absolute; left: 18%; top: 11%; width: 38%; height: 24%; border-radius: 50%; background: linear-gradient(180deg, rgba(255, 255, 255, .95), rgba(255, 255, 255, .1)); filter: blur(.5px); transform: rotate(-24deg); }
+.face-ink .drop::after { content: ""; position: absolute; inset: -.55em; border-radius: 50%; pointer-events: none; }
+@keyframes ink-breathe { 50% { border-radius: 50% 50% 49% 51% / 52% 51% 49% 48%; translate: 0 -.1em; } }
+.face-ink[data-state="listening"] .drop { animation: ink-wobble .9s ease-in-out infinite; }
+@keyframes ink-wobble { 0%, 100% { border-radius: 50%; } 33% { border-radius: 46% 54% 52% 48% / 55% 47% 53% 45%; } 66% { border-radius: 54% 46% 47% 53% / 46% 54% 46% 54%; } }
+/* working: a small bead of ink circles the drop */
+.face-ink[data-state="working"] .drop::after { background: radial-gradient(circle at 50% 0, var(--d2) 0 .2em, transparent .22em); animation: ink-orbit .7s linear infinite; }
+@keyframes ink-orbit { to { transform: rotate(360deg); } }
+.face-ink[data-state="hold"] .drop::after { box-shadow: 0 0 0 1.5px var(--vermilion); inset: -.3em; animation: ink-ring 1.5s ease-out infinite; }
+@keyframes ink-ring { from { opacity: .9; transform: scale(.9); } to { opacity: 0; transform: scale(1.5); } }
+.face-ink[data-state="done"] .drop { animation: ink-land .7s var(--spring); }
+@keyframes ink-land { 0% { scale: 1.25 .78; } }
+
+.face-ink .talk { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .3em; align-items: flex-start; }
+.face-ink .said { min-height: 1.25em; font-family: var(--serif); font-style: italic; font-size: 1.6em; font-weight: 350; letter-spacing: -.02em; line-height: 1.2; }
+.face-ink .said:empty::before { content: "Hold space and speak, or just type."; color: var(--pale); }
+.face-ink .said .w { display: inline-block; margin-right: .26em; animation: ink-word .3s var(--settle) both; transition: color .3s; }
+.face-ink .said .w.struck { color: var(--pale); text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.face-ink .said .w.ref { color: var(--cobalt); }
+.face-ink .said .w.ref b { margin-left: .5em; padding: .2em .6em; border-radius: 99px; font-family: var(--sans); font-style: normal; font-size: .4em; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: #fff; background: var(--cobalt); vertical-align: middle; }
+.face-ink .said.final { color: var(--grey); transition: color .5s .5s; }
+.face-ink .said.typing { font-style: normal; }
+.face-ink .said.typing::after { content: ""; display: inline-block; width: 2px; height: .95em; margin-left: .1em; vertical-align: -.1em; background: var(--cobalt); animation: ink-caret 1s steps(2) infinite; }
+@keyframes ink-caret { 50% { opacity: 0; } }
+.face-ink .trace { position: relative; }
+.face-ink .trace .now { display: flex; align-items: center; gap: .55em; font: inherit; font-size: .82em; color: var(--grey); background: none; border: 0; padding: 0; cursor: pointer; }
+.face-ink .trace .now::before { content: ""; width: .4em; height: .4em; border-radius: 50%; background: var(--pale); }
+.face-ink[data-state="working"] .trace .now::before, .face-ink[data-state="listening"] .trace .now::before { background: var(--cobalt); animation: ink-blink .6s ease-in-out infinite alternate; }
+@keyframes ink-blink { to { opacity: .2; } }
+.face-ink .trace .now:hover { color: var(--ink); text-decoration: underline; text-underline-offset: .2em; }
+.face-ink .trace .now span { animation: ink-in .25s ease both; }
+.face-ink .trail { display: none; position: absolute; left: 0; bottom: 2.2em; width: 30em; max-height: 44vh; overflow: auto; margin: 0; padding: 1.1em 1.3em; list-style: none; box-sizing: border-box;
+  background: var(--paper); border: 1px solid var(--ink); }
+.face-ink .trace.open .trail { display: flex; flex-direction: column; gap: .55em; animation: ink-word .3s var(--settle) both; }
+.face-ink .trail li { display: grid; grid-template-columns: 3.2em 1fr; column-gap: .6em; font-size: .84em; line-height: 1.35; }
+.face-ink .trail time { font-family: var(--mono); font-size: .86em; color: var(--pale); }
+.face-ink .trail code { grid-column: 2; font-family: var(--mono); font-size: .84em; color: var(--cobalt); }
+
+/* What Luna understood, stamped */
+.face-ink .stamp { flex: none; padding: .55em .9em; border: 1.5px solid var(--cobalt); border-radius: .3em; font-size: .74em; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--cobalt);
+  transform: rotate(-2deg); opacity: 0; }
+.face-ink .stamp.on { opacity: 1; animation: ink-stamp .45s var(--spring) both; }
+.face-ink .stamp.soft { border-style: dashed; border-color: var(--pale); color: var(--grey); animation: none; opacity: 1; }
+@keyframes ink-stamp { from { opacity: 0; transform: rotate(-7deg) scale(1.6); } }
+
+/* Hold: a slip of paper that waits for a signature */
+.face-ink .slipwrap { position: absolute; inset: 0 0 7.6em 0; display: grid; place-items: center; pointer-events: none; }
+.face-ink .slip { position: relative; width: min(33em, 86vw); padding: 2.2em 2.4em 1.8em; pointer-events: auto; background: #fff;
+  box-shadow: 0 2.4em 4em -1.6em rgba(15, 18, 24, .4), 0 0 0 1px rgba(15, 18, 24, .08); transform: rotate(-.8deg); animation: ink-slip .6s var(--spring) both; }
+@keyframes ink-slip { from { opacity: 0; transform: translateY(5em) rotate(3deg); } }
+.face-ink .slip.go { animation: ink-post .5s cubic-bezier(.5, 0, .9, .5) forwards; }
+.face-ink .slip.drop-it { animation: ink-unslip .3s ease-in forwards; }
+@keyframes ink-post { to { opacity: 0; transform: translate(26em, -30em) rotate(14deg) scale(.6); } }
+@keyframes ink-unslip { to { opacity: 0; transform: translateY(4em) rotate(2deg); } }
+.face-ink .slip .tag { position: absolute; right: 1.8em; top: 1.6em; padding: .4em .7em; border: 2px solid var(--vermilion); border-radius: .2em; font-size: .78em; font-weight: 700; letter-spacing: .2em; color: var(--vermilion); transform: rotate(5deg); animation: ink-stamp .5s var(--spring) .25s both; }
+.face-ink .slip h2 { margin: 0 4.5em .3em 0; font-family: var(--serif); font-size: 1.95em; font-weight: 400; line-height: 1.08; letter-spacing: -.025em; }
+.face-ink .slip .why { margin: 0 0 1.3em; font-size: .9em; line-height: 1.5; color: var(--grey); }
+.face-ink .slip dl { display: grid; grid-template-columns: 4.6em 1fr; row-gap: .3em; margin: 0; padding: .8em 0; border-top: 1px solid var(--ink); font-size: .88em; }
+.face-ink .slip dt { font-size: .78em; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--pale); align-self: center; }
+.face-ink .slip dd { margin: 0; font-weight: 500; }
+.face-ink .slip dd small { margin-left: .5em; font-family: var(--mono); font-weight: 400; font-size: .82em; color: var(--pale); }
+.face-ink .slip .body { padding: 1em 0 1.3em; border-top: 1px solid var(--hair); font-family: var(--serif); font-size: 1.12em; line-height: 1.45; }
+.face-ink .slip .body p { margin: 0 0 .6em; }
+.face-ink .slip .acts { display: flex; align-items: center; gap: 1.4em; }
+.face-ink .slip .yes { padding: .7em 1.7em; border-radius: 99px; font: inherit; font-weight: 600; color: #fff; background: var(--ink); border: 0; cursor: pointer; transition: transform .4s var(--spring), background .2s; }
+.face-ink .slip .yes:hover { background: var(--vermilion); transform: scale(1.04); }
+.face-ink .slip .yes:active { transform: scale(.96); }
+.face-ink .slip .no { font: inherit; color: var(--ink); background: none; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: .25em; text-decoration-thickness: 1px; }
+.face-ink .slip .hint { margin-left: auto; font-family: var(--serif); font-style: italic; font-size: .9em; color: var(--pale); }

@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Luna design directions</title>
+<meta name="claude:search" content="Three clickable design prototypes for Luna, a personal computer you talk to. Hold Space to speak a scripted line and watch a day plan appear, move an appointment, approve a held email and pull back in time to undo. The three looks are Horizon (light over a desktop at night), Ink (a typeset white page) and Glaze (glossy objects in depth). Interface concept, voice assistant prototype, generative UI demo.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,300..600&family=Instrument+Sans:wght@400..600&family=Figtree:wght@400..800&family=Geist+Mono:wght@400..500&display=swap">
+<link rel="stylesheet" href="faces/horizon.css">
+<link rel="stylesheet" href="faces/ink.css">
+<link rel="stylesheet" href="faces/glaze.css">
+<style>
+/* The shell: a plain prototype bar on top, the design underneath. Nothing in the bar is part of Luna. */
+:root {
+  --bar: 36px;
+  --shell-bg: #0c0d10;
+  --shell-line: #23262d;
+  --shell-fg: #e8e9ec;
+  --shell-dim: #8d919b;
+  --shell-accent: #c9d6ff;
+  --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+html, body { height: 100%; margin: 0; background: var(--shell-bg); color: var(--shell-fg); font-family: var(--ui); overflow: hidden; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--shell-accent); outline-offset: 2px; }
+
+#bar {
+  position: fixed; inset: 0 0 auto 0; height: var(--bar); z-index: 100;
+  display: flex; align-items: center; gap: 14px; padding: 0 12px;
+  background: var(--shell-bg); border-bottom: 1px solid var(--shell-line);
+  font-size: 12px; white-space: nowrap;
+}
+#bar .home { color: var(--shell-dim); letter-spacing: .02em; }
+#bar .home b { color: var(--shell-fg); font-weight: 600; }
+#cue { flex: 1; min-width: 0; text-align: center; overflow: hidden; text-overflow: ellipsis; color: var(--shell-fg); }
+#cue::before { content: "Try  "; color: var(--shell-dim); font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; }
+#cue:empty::before { content: ""; }
+#tabs { display: flex; gap: 2px; }
+#tabs button { padding: 5px 10px; border-radius: 6px; color: var(--shell-dim); }
+#tabs button:hover { color: var(--shell-fg); background: #17191e; }
+#tabs button[aria-current="true"] { color: var(--shell-bg); background: var(--shell-fg); }
+#again { padding: 5px 8px; border-radius: 6px; color: var(--shell-dim); font-size: 14px; line-height: 1; }
+#again:hover { color: var(--shell-fg); background: #17191e; }
+#root { position: fixed; inset: var(--bar) 0 0 0; }
+.face { position: absolute; inset: 0; overflow: hidden; }
+
+/* The chooser */
+#home { position: absolute; inset: 0; overflow: auto; padding: clamp(20px, 4vw, 56px); box-sizing: border-box; }
+#home .wrap { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
+#home h1 { margin: 0; font-size: clamp(26px, 3.2vw, 40px); font-weight: 600; letter-spacing: -.02em; text-wrap: balance; }
+#home .sub { margin: 0; max-width: 62ch; color: var(--shell-dim); font-size: 15px; line-height: 1.55; }
+#home .sub b { color: var(--shell-fg); font-weight: 500; }
+.dirs { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.dir { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; text-align: left;
+  min-height: 300px; padding: 22px; border-radius: 18px; overflow: hidden; transition: transform .5s var(--settle), box-shadow .3s; }
+.dir:hover { transform: translateY(-4px); }
+.dir .n { font-family: var(--mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; opacity: .7; }
+.dir .name { font-size: 34px; line-height: 1; }
+.dir .what { font-size: 14px; line-height: 1.45; max-width: 30ch; }
+.dir .made { position: absolute; top: 22px; left: 22px; font-family: var(--mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; opacity: .7; }
+
+.dir.horizon { background: radial-gradient(120% 60% at 50% 104%, #3c58a8 0%, #131c3c 42%, #070a18 78%); color: #eaf0ff; }
+.dir.horizon::after { content: ""; position: absolute; left: 8%; right: 8%; bottom: 14px; height: 1.5px; border-radius: 2px;
+  background: linear-gradient(90deg, transparent, #dfe8ff 30%, #fff 50%, #dfe8ff 70%, transparent); box-shadow: 0 0 18px 2px #9db8ff; }
+.dir.horizon .name { font-weight: 200; letter-spacing: -.01em; }
+.dir.horizon .what { color: rgba(234, 240, 255, .72); padding-bottom: 18px; }
+
+.dir.ink { background: #f6f6f1; color: #10131a; }
+.dir.ink::after { content: ""; position: absolute; top: 26px; right: 26px; width: 46px; height: 46px; border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, #fff 0 6%, #8fa2ff 16%, #2140ff 46%, #0a1a9a 100%); box-shadow: 0 10px 18px -6px rgba(20, 40, 200, .55); }
+.dir.ink .name { font-family: Fraunces, "Iowan Old Style", Georgia, serif; font-weight: 400; letter-spacing: -.02em; font-size: 40px; }
+.dir.ink .what { color: #4a4f5c; }
+
+.dir.glaze { background: linear-gradient(160deg, #8ea0c8, #6877a6 60%, #56628f); color: #fff; }
+.dir.glaze::after { content: ""; position: absolute; top: 24px; right: 22px; width: 96px; height: 62px; border-radius: 18px;
+  background: linear-gradient(180deg, #fff, #eef1f8 60%, #dfe4f0);
+  box-shadow: inset 0 2px 0 #fff, inset 0 -6px 10px rgba(70, 84, 130, .18), 0 18px 26px -10px rgba(20, 28, 60, .55), 0 2px 3px rgba(20, 28, 60, .3); }
+.dir.glaze .name { font-family: Figtree, var(--ui); font-weight: 800; letter-spacing: -.03em; }
+.dir.glaze .what { color: rgba(255, 255, 255, .86); }
+
+.how { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 28px; margin: 0; padding: 20px 0 0; border-top: 1px solid var(--shell-line); }
+.how div { display: flex; flex-direction: column; gap: 4px; }
+.how dt { font-size: 13px; font-weight: 600; }
+.how dd { margin: 0; color: var(--shell-dim); font-size: 13px; line-height: 1.5; }
+kbd { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border: 1px solid #3a3e48; border-radius: 4px; color: var(--shell-fg); }
+.note { margin: 0; color: var(--shell-dim); font-size: 12.5px; line-height: 1.5; max-width: 80ch; }
+
+:root { --spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
+  --settle: linear(0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%, 0.849 31.5%, 0.937 38.1%, 0.968 41.8%, 0.991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001 85.9%, 1); }
+@media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+</style>
+</head>
+<body>
+<header id="bar">
+  <button class="home" id="go-home" title="Back to the three directions"><b>Luna</b> design prototype</button>
+  <div id="cue" aria-live="polite"></div>
+  <nav id="tabs" aria-label="Design directions">
+    <button data-face="horizon">Horizon</button>
+    <button data-face="ink">Ink</button>
+    <button data-face="glaze">Glaze</button>
+  </nav>
+  <button id="again" title="Play this direction again from the start" aria-label="Play again">↺</button>
+</header>
+
+<main id="root">
+  <div id="home">
+    <div class="wrap">
+      <h1>Three ways Luna could look and feel</h1>
+      <p class="sub">Each one plays the same two requests with the same made-up day: <b>“What’s on my plate today?”</b> and <b>“Move the dentist to Friday.”</b> Only the face changes. Open each, drive it for a minute, and say where the edge is.</p>
+      <div class="dirs">
+        <button class="dir horizon" data-face="horizon">
+          <span class="made">Made of light</span>
+          <span class="n">Direction 1</span>
+          <span class="name">Horizon</span>
+          <span class="what">Luna is a layer over your Mac. Hold a key and light rises from the bottom edge; let go of Luna and your Mac is still there.</span>
+        </button>
+        <button class="dir ink" data-face="ink">
+          <span class="made">Made of ink</span>
+          <span class="n">Direction 2</span>
+          <span class="name">Ink</span>
+          <span class="what">Luna is a page. Answers are typeset, not boxed. Bright, calm, and one drop of colour that is alive.</span>
+        </button>
+        <button class="dir glaze" data-face="glaze">
+          <span class="made">Made of matter</span>
+          <span class="n">Direction 3</span>
+          <span class="name">Glaze</span>
+          <span class="what">Luna is made of objects with weight and gloss. Things you want to touch, and time that recedes behind them.</span>
+        </button>
+      </div>
+      <dl class="how">
+        <div><dt>Speak</dt><dd>Hold <kbd>Space</kbd> to say the next line (the bar on top shows it). Voice is acted out here, so the words are scripted. A quick tap says the whole line for you.</dd></div>
+        <div><dt>Point and say</dt><dd>For the second line, rest the pointer on the dentist first, then hold <kbd>Space</kbd>. Luna hears “this”.</dd></div>
+        <div><dt>Pull back</dt><dd>Two fingers down on the trackpad, or <kbd>⌘Z</kbd>, undoes the last thing Luna did. Two fingers up brings it back.</dd></div>
+        <div><dt>Touch and type</dt><dd>Tick a task directly. Or just start typing instead of speaking, then <kbd>Enter</kbd>.</dd></div>
+      </dl>
+      <p class="note">Prototype only: nothing here calls a model or touches a real account, and every name, meeting and message is invented. The grey bar at the top is scaffolding, not part of the design.</p>
+    </div>
+  </div>
+</main>
+
+<script src="engine.js"></script>
+<script src="faces/horizon.js"></script>
+<script src="faces/ink.js"></script>
+<script src="faces/glaze.js"></script>
+<script>
+(function () {
+  const root = document.getElementById('root'), home = document.getElementById('home');
+  const cue = document.getElementById('cue'), tabs = document.querySelectorAll('#tabs button');
+  let engine = null, mount = null;
+
+  function open(name) {
+    const def = Luna.faces[name];
+    if (engine) engine.destroy();
+    if (mount) mount.remove();
+    engine = mount = null;
+    cue.textContent = '';
+    tabs.forEach(b => b.setAttribute('aria-current', String(b.dataset.face === name)));
+    home.hidden = !!def;
+    if (!def) return;
+    mount = document.createElement('div');
+    mount.className = 'face face-' + name;
+    root.append(mount);
+    engine = Luna.createEngine(mount, text => { cue.textContent = text; });
+    engine.attach(def.mount(mount, engine));
+    window.lunaEngine = engine; // handy when poking at the prototype from the console
+  }
+
+  const route = () => open(location.hash.slice(1));
+  const go = name => { if (location.hash.slice(1) === name) route(); else location.hash = name; };
+  document.querySelectorAll('[data-face]').forEach(b => b.addEventListener('click', () => { go(b.dataset.face); b.blur(); }));
+  document.getElementById('go-home').addEventListener('click', e => { location.hash = ''; route(); e.currentTarget.blur(); });
+  document.getElementById('again').addEventListener('click', e => { route(); e.currentTarget.blur(); });
+  window.addEventListener('hashchange', route);
+  route();
+})();
+</script>
+</body>
+</html>
